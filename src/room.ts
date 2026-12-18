@@ -80,7 +80,7 @@ interface RoomState {
   level: Level;
   races: number;
   custom: CustomCat[];
-  packList?: { key: string; name: string; blurb: string; color: string }[]; // for the lobby, before a game loaded content
+  packList?: { key: string; name: string; blurb: string; color: string; count: number }[]; // for the lobby, before a game loaded content
   // the game
   raceNo: number;
   totalRaces: number;
@@ -601,7 +601,9 @@ export class Room extends DurableObject<Env> {
       points: x.points, wins: x.wins, podiums: x.podiums, terms: x.terms, flagged: x.flagged, sins: x.sins,
       count: r ? this.countOf(r, x.id) : 0,
     }));
-    const packs = s.content ? s.content.pack.map((p) => ({ key: p.data.key, name: p.text, blurb: p.data.blurb ?? "", color: p.data.color ?? "#fc048c" })) : s.packList ?? [];
+    const packs = s.content
+      ? s.content.pack.map((p) => ({ key: p.data.key, name: p.text, blurb: p.data.blurb ?? "", color: p.data.color ?? "#fc048c", count: s.content!.category.filter((c) => c.data.pack === p.data.key).length }))
+      : s.packList ?? [];
     const out: any = {
       t: "state",
       me: null,

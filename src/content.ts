@@ -96,9 +96,14 @@ export class Content extends DurableObject<Env> {
 
   // Active booster packs for the lobby (before a game loads the full content).
   async packs() {
+    const count: Record<string, number> = {};
+    for (const r of this.sql.exec("SELECT data FROM items WHERE kind = 'category' AND active = 1").toArray() as any[]) {
+      const k = JSON.parse(r.data || "{}").pack;
+      count[k] = (count[k] ?? 0) + 1;
+    }
     return (this.sql.exec("SELECT text, data FROM items WHERE kind = 'pack' AND active = 1 ORDER BY id").toArray() as any[]).map((r) => {
       const d = JSON.parse(r.data || "{}");
-      return { key: d.key, name: r.text, blurb: d.blurb ?? "", color: d.color ?? "#fc048c" };
+      return { key: d.key, name: r.text, blurb: d.blurb ?? "", color: d.color ?? "#fc048c", count: count[d.key] ?? 0 };
     });
   }
 

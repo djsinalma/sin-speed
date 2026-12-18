@@ -2,10 +2,10 @@
 // this file only renders state and sends player actions.
 
 // Must match src/build.ts. A different server build makes the page reload itself.
-const BUILD = "2026-12-18.2";
+const BUILD = "2026-12-18.3";
 
-import * as Fx from "/fx.js?v=2026-12-18.2";
-import { carSvg, paintOf } from "/cars.js?v=2026-12-18.2";
+import * as Fx from "/fx.js?v=2026-12-18.3";
+import { carSvg, paintOf } from "/cars.js?v=2026-12-18.3";
 // Sin Alma Radio lives on sinlash (one playlist for all the games).
 Fx.setRadio("https://sinlash.sinalma-official.workers.dev/audio/radio.json");
 
@@ -456,6 +456,34 @@ function renderHome() {
 }
 
 // ---- lobby -----------------------------------------------------------------------------
+
+// Booster-pack motifs, bold-outline icons in the sinlash style (viewBox 0 0 64 64).
+const MOTIFS = {
+  berlinnight: `<line x1="32" y1="2" x2="32" y2="12" stroke="#121212" stroke-width="3"/><circle cx="32" cy="34" r="22" fill="#d9d9e6" stroke="#121212" stroke-width="3"/><g stroke="#121212" stroke-width="1.6" fill="none"><ellipse cx="32" cy="34" rx="22" ry="8"/><ellipse cx="32" cy="34" rx="22" ry="16"/><ellipse cx="32" cy="34" rx="8" ry="22"/><ellipse cx="32" cy="34" rx="16" ry="22"/></g><g fill="#00e0ff"><rect x="20" y="24" width="5" height="5"/><rect x="38" y="38" width="5" height="5"/></g><g fill="#fc048c"><rect x="34" y="20" width="5" height="5"/><rect x="22" y="40" width="5" height="5"/></g><path d="M52 10 l2 -5 l2 5 l5 2 l-5 2 l-2 5 l-2 -5 l-5 -2z" fill="#fff"/>`,
+  berlintrivia: `<path d="M29 60 L31 36 L33 36 L35 60Z" fill="#d9d9e6" stroke="#121212" stroke-width="2.5" stroke-linejoin="round"/><circle cx="32" cy="24" r="11" fill="#d9d9e6" stroke="#121212" stroke-width="3"/><path d="M21.5 22 H42.5" stroke="#121212" stroke-width="2"/><g fill="#fc048c"><rect x="24" y="18" width="3" height="3"/><rect x="30" y="18" width="3" height="3"/><rect x="36" y="18" width="3" height="3"/></g><path d="M31 13 L31 6 M33 13 L33 6" stroke="#121212" stroke-width="2.5"/><line x1="32" y1="6" x2="32" y2="1" stroke="#fc048c" stroke-width="2.5" stroke-linecap="round"/><path d="M10 60 H54" stroke="#121212" stroke-width="3" stroke-linecap="round"/><path d="M50 8 l2 -5 l2 5 l5 2 l-5 2 l-2 5 l-2 -5 l-5 -2z" fill="#ffd84a"/>`,
+  electronic: `<circle cx="30" cy="34" r="24" fill="#1d1d24" stroke="#121212" stroke-width="3"/><g fill="none" stroke="#3a3a48" stroke-width="1.4"><circle cx="30" cy="34" r="19"/><circle cx="30" cy="34" r="15"/></g><circle cx="30" cy="34" r="9" fill="#00e0ff" stroke="#121212" stroke-width="2.5"/><circle cx="30" cy="34" r="2" fill="#121212"/><path d="M14 22 C18 16 24 13 30 13" stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round" opacity="0.6"/><path d="M58 6 L52 8 L46 30 L42 32 L44 36 L49 34 L54 10Z" fill="#d9d9e6" stroke="#121212" stroke-width="2.5" stroke-linejoin="round"/><circle cx="57" cy="7" r="4" fill="#fc048c" stroke="#121212" stroke-width="2"/>`,
+  popculture: `<path d="M12 26 L52 26 L46 60 L18 60Z" fill="#fff" stroke="#121212" stroke-width="3" stroke-linejoin="round"/><g fill="#fc048c"><path d="M17 26 L22 26 L24 60 L20 60Z"/><path d="M30 26 L35 26 L34 60 L30 60Z"/><path d="M43 26 L48 26 L44 60 L40 60Z"/></g><g fill="#fff3c4" stroke="#121212" stroke-width="2.5"><circle cx="18" cy="22" r="7"/><circle cx="28" cy="16" r="8"/><circle cx="40" cy="17" r="8"/><circle cx="48" cy="23" r="6"/><circle cx="33" cy="24" r="6"/></g><path d="M54 6 l2 -4 l2 4 l4 2 l-4 2 l-2 4 l-2 -4 l-4 -2z" fill="#ffd84a"/>`,
+  partyanimals: `<path d="M8 12 H56 L32 38Z" fill="#00e0ff" stroke="#121212" stroke-width="3" stroke-linejoin="round"/><path d="M14 18 H50" stroke="#fff" stroke-width="2" opacity="0.6"/><path d="M32 38 V56 M20 58 H44" stroke="#121212" stroke-width="3.5" stroke-linecap="round"/><circle cx="44" cy="12" r="7" fill="#c6ff3d" stroke="#121212" stroke-width="2.5"/><path d="M40 8 L48 16" stroke="#121212" stroke-width="1.5"/><path d="M22 4 L30 22" stroke="#fc048c" stroke-width="3" stroke-linecap="round"/><circle cx="24" cy="24" r="4" fill="#fc048c" stroke="#121212" stroke-width="2"/>`,
+  general: `<path d="M32 4 C44 4 52 13 52 24 C52 32 47 37 44 41 C42 44 42 46 42 49 H22 C22 46 22 44 20 41 C17 37 12 32 12 24 C12 13 20 4 32 4Z" fill="#ffd84a" stroke="#121212" stroke-width="3"/><path d="M26 49 V40 C26 34 22 30 22 26 C22 22 26 22 28 26 L32 32 L36 26 C38 22 42 22 42 26 C42 30 38 34 38 40 V49" fill="none" stroke="#121212" stroke-width="2"/><rect x="22" y="49" width="20" height="10" rx="3" fill="#d9d9e6" stroke="#121212" stroke-width="3"/><path d="M22 54 H42" stroke="#121212" stroke-width="2"/><path d="M20 14 C22 10 26 8 30 8" stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round" opacity="0.8"/>`,
+  custom: `<path d="M32 4 L40 24 L60 26 L44 40 L50 60 L32 48 L14 60 L20 40 L4 26 L24 24Z" fill="#ffd84a" stroke="#121212" stroke-width="3" stroke-linejoin="round"/>`,
+};
+// Keep the pack row's scroll position across re-renders.
+function keepScroll(el) {
+  requestAnimationFrame(() => { el.scrollLeft = ui.packScroll ?? 0; });
+  el.addEventListener("scroll", () => { ui.packScroll = el.scrollLeft; }, { passive: true });
+  return el;
+}
+function packCard(p, { on, host, count, onclick }) {
+  return h("button", { class: `pack ${on ? "is-on" : ""}`, style: `--c1:${p.color}`, type: "button", "aria-pressed": String(on), "aria-label": `${p.name} booster pack`, onclick },
+    h("span", { class: "pack__body" },
+      h("img", { class: "pack__logo", src: LOGO(), alt: "" }),
+      h("span", { class: "pack__art", html: `<svg viewBox="0 0 64 64" aria-hidden="true">${MOTIFS[p.key] ?? MOTIFS.custom}</svg>` }),
+      h("span", { class: "pack__name" }, p.name),
+      h("span", { class: "pack__count" }, count)),
+    h("span", { class: "pack__shine", "aria-hidden": "true" }),
+    on && host ? h("span", { class: "pack__check", "aria-hidden": "true" }, "✓") : null);
+}
+
 function setupCard() {
   const host = isHost();
   const st = state.setup;
@@ -479,9 +507,11 @@ function setupCard() {
   }));
   return h("div", { class: "card" },
     h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "eyebrow" }, "booster packs"), host ? null : h("span", { class: "label muted" }, "host picks")),
-    h("div", { class: "packs" }, [...state.packs, ...(st.custom.length ? [packOf("custom")] : [])].map((p) =>
-      h("button", { class: `pack ${on(p.key) ? "is-on" : ""}`, style: `--pc:${p.color}`, disabled: !host, "aria-pressed": String(on(p.key)), onclick: () => togglePack(p.key) },
-        h("b", {}, p.name), h("span", {}, p.key === "custom" ? `${st.custom.length} of your own` : p.blurb)))),
+    keepScroll(h("div", { class: "packs" }, [...state.packs, ...(st.custom.length ? [packOf("custom")] : [])].map((p) =>
+      packCard(p, { on: on(p.key), host, count: p.key === "custom" ? `${st.custom.length} of your own` : `${p.count ?? 50} categories`,
+        onclick: () => { ui.infoPack = p.key; if (host) togglePack(p.key); else { screenKey = ""; render(); } } })))),
+    (() => { const sp = ui.infoPack && [...state.packs, packOf("custom")].find((p) => p.key === ui.infoPack); return sp ? h("div", { class: "deckinfo", style: `--pc:${sp.color}` }, h("p", { class: "deckinfo__name" }, sp.name), h("p", { class: "muted" }, sp.key === "custom" ? "Your house-rule categories, added below." : sp.blurb)) : null; })(),
+    h("p", { class: "muted", style: "font-size:13px;margin:0" }, host ? "Tap packs to pick what you race on. All lit = every pack." : "The host picks the packs. Tap one to see what's inside."),
     h("div", { class: "setup-row" }, h("span", { class: "label" }, "Difficulty"), seg(LEVELS, st.level, "level")),
     h("div", { class: "setup-row" }, h("span", { class: "label" }, "Races"), seg([[3, "3"], [5, "5"], [7, "7"], [10, "10"]], st.races, "races")),
     host ? h("details", { class: "custom" },
