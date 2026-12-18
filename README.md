@@ -31,8 +31,10 @@ Seeded once into the Content database, then edited in `/admin` (add, rename, re-
   Rooms delete themselves 3 hours after the last activity.
 - **Content** Durable Object (`src/content.ts`): one global SQLite table `items` (kind = pack | category) plus settings.
 - **Admin** at `/admin` (password = secret `ADMIN_TOKEN`).
-- **Art:** logo `npm run art` (`scripts/logo.mjs`: an original 80s chrome movie-title look, Russo One + Kaushan Script outlines from
-  `scripts/logo/text-paths.py`, both SIL OFL). Cars are original SVG drawings (`public/cars.js`), no real models or brands.
+- **Art:** logo `npm run art` (`scripts/logo.mjs`: wide slanted lowercase with torn brush edges, baked to
+  `public/img/sinspeed-logo.webp`; Russo One + Kaushan Script outlines from `scripts/logo/text-paths.py`, both SIL OFL).
+  Cars: four original photoreal designs from Canva AI (two 80s retro, two futuristic; no real models or brands), cut out and
+  repainted per avatar into `public/img/cars/<avatar>.webp`; `public/cars.js` maps avatar -> paint + design.
   Background: Canva AI photo of a neon alley with an original wedge supercar (`public/img/home*.webp`, blurred `blur.webp` while racing).
   Full-size source in the Sin Alma project files (sin-alma-store/sin-speed/).
 - **Presentation Mode:** `/?present` or the TV chip in the lobby: start lights, the big live track with every car, the term feed, results.

@@ -684,20 +684,54 @@ img[src*="/img/avatars/"] { border-radius: 50%; object-fit: cover; aspect-ratio:
    SIN & SPEED: cars, track, start lights, type bar, term feed
    ====================================================================================== */
 /* A car "rig": the SVG car plus the driver's avatar riding as a badge above the cabin. */
-.rig { position: relative; display: inline-block; width: 120px; aspect-ratio: 252 / 70; line-height: 0; }
-.rig .car { width: 100%; height: 100%; overflow: visible; }
-.rig__av { position: absolute; left: 44%; top: -46%; width: 34%; height: auto; border: 2px solid var(--glow); box-shadow: 0 0 10px var(--glow); background: #121212; }
+.rig { position: relative; display: inline-block; width: 120px; aspect-ratio: 1120 / 330; line-height: 0; }
+.rig .car { position: absolute; inset: 0; display: block; }
+.car__img { position: relative; z-index: 2; display: block; width: 100%; height: 100%; object-fit: contain; object-position: bottom; user-select: none; -webkit-user-drag: none;
+  filter: drop-shadow(0 4px 3px rgba(0, 0, 0, 0.6)); }
+.rig__av { position: absolute; z-index: 3; left: 44%; top: -46%; width: 34%; height: auto; border: 2px solid var(--glow); box-shadow: 0 0 10px var(--glow); background: #121212; }
 .rig--mini { width: 70px; }
 .rig--mini .rig__av { display: none; }
 .rig--show { width: min(100%, 360px); }
 .rig--show .rig__av { width: 22%; top: -58%; left: 46%; }
-.car__flame { opacity: 0; transform-origin: 8px 47px; transition: opacity 0.2s; }
-.car__wheel { animation: spin 0.5s linear infinite; animation-play-state: paused; }
-@keyframes spin { to { transform: rotate(360deg); } }
-.is-idle .car { animation: idle 0.18s steps(2) infinite; }
-@keyframes idle { 50% { transform: translateY(0.5px); } }
+/* Underglow in the driver's glow color, nitro flame out of the tail. */
+.car__under { position: absolute; z-index: 1; left: 8%; right: 8%; bottom: -4%; height: 14%; border-radius: 50%;
+  background: radial-gradient(closest-side, var(--glow), transparent); opacity: 0.55; filter: blur(3px); }
+.car__flame { position: absolute; z-index: 1; left: -26%; top: 56%; width: 30%; height: 16%; opacity: 0; transform-origin: 100% 50%; transition: opacity 0.2s;
+  border-radius: 50% 0 0 50% / 50%; background: linear-gradient(270deg, #fff 0 12%, var(--glow) 35%, transparent); filter: blur(1px) drop-shadow(0 0 6px var(--glow)); }
+.is-idle .car__img { animation: idle 0.18s steps(2) infinite; }
+@keyframes idle { 50% { transform: translateY(0.6px); } }
 .is-idle .car__under { animation: under 2.4s ease-in-out infinite alternate; }
-@keyframes under { from { opacity: 0.25; } to { opacity: 0.7; } }
+@keyframes under { from { opacity: 0.25; } to { opacity: 0.75; } }
+.screen--race .lane__car .car__img, .pres--race .lane__car .car__img { animation: rumble 0.12s steps(2) infinite; }
+@keyframes rumble { 50% { transform: translateY(-0.5px); } }
+
+/* Throw-out: a small explosion (flash, fireball, sparks, smoke) while the car spins away. */
+.car__boom { position: absolute; z-index: 4; isolation: isolate; left: 50%; top: 45%; width: 70%; aspect-ratio: 1; translate: -50% -50%; pointer-events: none; opacity: 0; }
+.car__boom::before { content: ""; position: absolute; inset: 8%; border-radius: 50%; mix-blend-mode: screen;
+  background:
+    radial-gradient(circle at 50% 52%, #fff 0 7%, #fff3b0 14%, #ffc23a 24%, rgba(255, 106, 31, 0.95) 36%, rgba(214, 30, 20, 0.85) 46%, transparent 56%),
+    radial-gradient(circle at 26% 40%, #ffd760 0 6%, rgba(255, 110, 30, 0.9) 13%, transparent 21%),
+    radial-gradient(circle at 74% 36%, #ffe48a 0 5%, rgba(255, 90, 25, 0.9) 12%, transparent 20%),
+    radial-gradient(circle at 62% 74%, #ffb030 0 5%, rgba(230, 50, 20, 0.85) 12%, transparent 19%),
+    radial-gradient(circle at 34% 70%, #ffcf50 0 4%, rgba(240, 70, 20, 0.85) 10%, transparent 17%);
+  filter: drop-shadow(0 0 8px #ff7a1f); }
+.car__boom::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 50%;
+  background: radial-gradient(circle at 40% 45%, rgba(40, 36, 44, 0.9), rgba(22, 20, 26, 0.6) 36%, transparent 62%), radial-gradient(circle at 66% 38%, rgba(50, 46, 54, 0.8), transparent 40%); filter: blur(5px); }
+.car__boom i { position: absolute; left: 50%; top: 50%; width: 4%; height: 4%; border-radius: 50%; background: #ffd34d; box-shadow: 0 0 6px #ff8a1f; }
+.is-spin .car__boom { animation: boom 1.1s ease-out both; }
+.is-spin .car__boom::before { animation: fireball 0.7s ease-out both; }
+.is-spin .car__boom::after { animation: smoke 1.1s ease-out both; }
+.is-spin .car__boom i { animation: spark 0.6s cubic-bezier(0.1, 0.8, 0.3, 1) both; }
+.car__boom i:nth-child(1) { --dx: 70%; --dy: -320%; } .car__boom i:nth-child(2) { --dx: 520%; --dy: -260%; }
+.car__boom i:nth-child(3) { --dx: 760%; --dy: 40%; } .car__boom i:nth-child(4) { --dx: 380%; --dy: 300%; }
+.car__boom i:nth-child(5) { --dx: -300%; --dy: 320%; } .car__boom i:nth-child(6) { --dx: -720%; --dy: 20%; }
+.car__boom i:nth-child(7) { --dx: -480%; --dy: -300%; } .car__boom i:nth-child(8) { --dx: 200%; --dy: -520%; }
+@keyframes boom { 0% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes fireball { 0% { transform: scale(0.1) rotate(0); opacity: 1; } 20% { transform: scale(0.85) rotate(20deg); opacity: 1; } 40% { transform: scale(1) rotate(30deg); filter: drop-shadow(0 0 14px #ff7a1f) brightness(1.2); } 100% { transform: scale(1.3) rotate(50deg); opacity: 0; } }
+@keyframes smoke { 0% { transform: scale(0.3); opacity: 0; } 25% { opacity: 0; } 45% { opacity: 0.9; } 100% { transform: scale(1.5) translateY(-18%); opacity: 0; } }
+@keyframes spark { 0% { transform: translate(-50%, -50%) scale(1.4); opacity: 1; } 100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(0.3); opacity: 0; } }
+.is-spin .car__img { animation: scorch 1.6s ease-out; }
+@keyframes scorch { 0% { filter: brightness(2.2) drop-shadow(0 0 10px #ff8a1f); } 30% { filter: brightness(0.55) sepia(0.4); } 100% { filter: drop-shadow(0 4px 3px rgba(0, 0, 0, 0.6)); } }
 
 /* The track: one lane per driver, the finish line on the right. */
 .track { position: relative; display: grid; gap: 4px; padding: 10px 12px 10px 10px; border-radius: 14px; overflow: hidden;
@@ -721,15 +755,15 @@ img[src*="/img/avatars/"] { border-radius: 50%; object-fit: cover; aspect-ratio:
 /* Nitro: flame out the back, speed streaks, wheels spin, a little lunge. */
 .lane__car.is-boost .car__flame, .rig.is-boost .car__flame { opacity: 1; animation: flame 0.08s steps(2) infinite; }
 @keyframes flame { 50% { transform: scaleX(1.35) scaleY(0.85); } }
-.lane__car.is-boost .car__wheel, .screen--race .lane__car .car__wheel { animation-play-state: running; }
 .lane__car.is-boost::before { content: ""; position: absolute; right: 100%; top: 30%; width: 120%; height: 40%; pointer-events: none;
   background: repeating-linear-gradient(180deg, var(--glow) 0 1.5px, transparent 1.5px 6px); -webkit-mask: linear-gradient(90deg, transparent, #000); mask: linear-gradient(90deg, transparent, #000);
   opacity: 0.8; animation: streak 1s ease-out both; }
 @keyframes streak { from { opacity: 1; transform: translateX(30%); } to { opacity: 0; transform: translateX(-10%); } }
 .lane__car.is-boost .rig { animation: lunge 0.9s ease-out; }
 @keyframes lunge { 0% { transform: translateX(0) skewX(0); } 20% { transform: translateX(6px) skewX(-6deg); } 100% { transform: none; } }
-.lane__car.is-spin .rig { animation: spinout 0.9s ease-in-out; }
-@keyframes spinout { 0%, 100% { transform: none; } 25% { transform: rotate(-10deg) translateX(-6px); } 50% { transform: rotate(8deg); } 75% { transform: rotate(-4deg); } }
+.lane__car.is-spin .rig { animation: spinout 1.2s ease-in-out; }
+@keyframes spinout { 0%, 100% { transform: none; } 12% { transform: translateY(-16%) rotate(-12deg); } 34% { transform: translate(-6%, -6%) scaleX(-1) rotate(10deg); }
+  56% { transform: translateX(-10%) scaleX(-1) rotate(-6deg); } 78% { transform: translateX(-6%) scaleX(1) rotate(4deg); } 90% { transform: rotate(-2deg); } }
 
 /* Race header: pack, category, goal. */
 .rhead { display: grid; gap: 4px; padding: 14px 16px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--pc) 55%, transparent);

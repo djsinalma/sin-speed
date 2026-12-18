@@ -67,7 +67,7 @@
       const go = async () => { token = pw.value.trim(); sessionStorage.setItem("sspeed:admin", token); try { await reload(); } catch {} };
       pw.addEventListener("keydown", (e) => e.key === "Enter" && go());
       $app.replaceChildren(h("section", { class: "screen" },
-        h("div", { class: "logo" }, h("h1", { class: "logo__mark" }, h("img", { src: "/img/sinspeed-logo.svg", alt: "SIN & SPEED" })), h("p", { class: "logo__tag" }, "admin")),
+        h("div", { class: "logo" }, h("h1", { class: "logo__mark" }, h("img", { src: "/img/sinspeed-logo.webp", alt: "SIN & SPEED" })), h("p", { class: "logo__tag" }, "admin")),
         h("div", { class: "card" }, h("span", { class: "label" }, "Password"), pw, err ? h("p", { style: "color:var(--pink)" }, err) : null, h("button", { class: "btn", onclick: go }, "Enter"))));
       pw.focus();
     }

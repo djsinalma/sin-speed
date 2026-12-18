@@ -2,10 +2,10 @@
 // this file only renders state and sends player actions.
 
 // Must match src/build.ts. A different server build makes the page reload itself.
-const BUILD = "2026-12-18.1";
+const BUILD = "2026-12-18.2";
 
-import * as Fx from "/fx.js?v=2026-12-18.1";
-import { carSvg, paintOf } from "/cars.js?v=2026-12-18.1";
+import * as Fx from "/fx.js?v=2026-12-18.2";
+import { carSvg, paintOf } from "/cars.js?v=2026-12-18.2";
 // Sin Alma Radio lives on sinlash (one playlist for all the games).
 Fx.setRadio("https://sinlash.sinalma-official.workers.dev/audio/radio.json");
 
@@ -377,7 +377,7 @@ document.addEventListener("keydown", (e) => { if (session?.present && (e.key ===
 const byId = (id) => state.players.find((p) => p.id === id);
 const nameOf = (id) => byId(id)?.name ?? "someone";
 const sipLabel = (n) => `${n} sip${n === 1 ? "" : "s"}`;
-const LOGO = () => `/img/sinspeed-logo.svg?v=${BUILD}`;
+const LOGO = () => `/img/sinspeed-logo.webp?v=${BUILD}`;
 const race = () => state.race;
 const DIFF = { 1: "easy", 2: "medium", 3: "hard" };
 const LEVELS = [["easy", "Easy"], ["mixed", "Mixed"], ["hard", "Hard"]];
@@ -587,6 +587,7 @@ function updateTrack(prev) {
   const before = Object.fromEntries((prev?.players ?? []).map((p) => [p.id, p.count]));
   const samePlayers = $app.querySelectorAll("[data-lane]").length === racers().length;
   if (!samePlayers) { $app.querySelector('[data-dyn="track"]')?.replaceWith(trackEl({ tv: !!state.screen })); return; }
+  let booms = 0;
   for (const p of racers()) {
     const lane = $app.querySelector(`[data-lane="${p.id}"]`);
     if (!lane) continue;
@@ -596,9 +597,10 @@ function updateTrack(prev) {
     const was = before[p.id];
     if (was != null && prev?.race?.no === r.no) {
       if (p.count > was) boost(car);
-      else if (p.count < was) { car.classList.remove("is-spin"); void car.offsetWidth; car.classList.add("is-spin"); }
+      else if (p.count < was) { car.classList.remove("is-spin"); void car.offsetWidth; car.classList.add("is-spin"); booms++; }
     }
   }
+  if (booms) Fx.sfx("boom");
 }
 function boost(car) {
   car.classList.remove("is-boost"); void car.offsetWidth; car.classList.add("is-boost");

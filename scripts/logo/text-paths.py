@@ -25,5 +25,6 @@ print(json.dumps({
     "sin": text_path("RussoOne-subset.ttf", "SIN", 132, 4),
     "amp": text_path("RussoOne-subset.ttf", "&", 96),
     "speed": text_path("RussoOne-subset.ttf", "SPEED", 132, 4),
+    "brush": text_path("RussoOne-subset.ttf", "sin & speed", 130, -2),
     "tag": text_path("Kaushan-subset.ttf", "the ultimate category race", 40, 0.5),
 }))
