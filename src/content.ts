@@ -1,7 +1,7 @@
-// Content database: booster packs, race categories and settings.
+// Content database: booster packs, questions (16 answers each) and settings.
 // One global Durable Object with SQLite storage. Edited through the admin dashboard (/admin).
 import { DurableObject } from "cloudflare:workers";
-import { DEFAULT_SETTINGS, KINDS, seedItems, type Kind, type Settings } from "./seed";
+import { DEFAULT_SETTINGS, KINDS, seedItems, seedQuestionItems, type Kind, type Settings } from "./seed";
 import type { Env } from "./worker";
 
 export interface Item { id: number; kind: Kind; text: string; data: string; active: number }
@@ -25,7 +25,20 @@ function cleanData(kind: Kind, v: any, cur?: any): string {
     return JSON.stringify({ key: cur?.key || cleanKey(v?.key) || "pack" + Date.now().toString(36), blurb: cleanText(v?.blurb ?? cur?.blurb, 140), color });
   }
   const diff = [1, 2, 3].includes(Number(v?.diff)) ? Number(v.diff) : cur?.diff ?? 2;
-  return JSON.stringify({ pack: cleanKey(v?.pack ?? cur?.pack) || "general", diff });
+  // Answers: arrays or one answer per line. Right + wrong are capped at 16 together.
+  const list = (x: unknown, fallback: string[]) => {
+    if (x === undefined) return fallback;
+    const arr = Array.isArray(x) ? x : String(x ?? "").split(/\n|\|/);
+    return [...new Set(arr.map((a) => cleanText(a, 40)).filter(Boolean))];
+  };
+  const right = list(v?.right, cur?.right ?? []).slice(0, 16);
+  const wrong = list(v?.wrong, cur?.wrong ?? []).slice(0, 16 - right.length);
+  return JSON.stringify({ pack: cleanKey(v?.pack ?? cur?.pack) || "general", diff, right, wrong });
+}
+
+export function playable(d: any): boolean {
+  const r = Array.isArray(d?.right) ? d.right.length : 0, w = Array.isArray(d?.wrong) ? d.wrong.length : 0;
+  return r >= 1 && w >= 1 && r + w === 16;
 }
 
 function deepMerge<T>(base: T, patch: any): T {
@@ -65,13 +78,21 @@ export class Content extends DurableObject<Env> {
   contentUpdates() {
     const row = this.sql.exec("SELECT value FROM settings WHERE key = 'content_v'").toArray()[0];
     const v = row ? Number(row.value) : 1;
-    void v;
+    if (v < 2) {
+      // 2026-12-18: open categories -> closed questions with 16 answers (4x4 grid).
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("DELETE FROM items WHERE kind = 'category'");
+        if (!this.sql.exec("SELECT id FROM items WHERE kind = 'question' LIMIT 1").toArray().length)
+          for (const it of seedQuestionItems()) this.sql.exec("INSERT INTO items (kind, text, data) VALUES (?, ?, ?)", it.kind, it.text, JSON.stringify(it.data));
+        this.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('content_v', '2')");
+      });
+    }
   }
 
   seed() {
     this.ctx.storage.transactionSync(() => {
       for (const it of seedItems()) this.sql.exec("INSERT INTO items (kind, text, data) VALUES (?, ?, ?)", it.kind, it.text, JSON.stringify(it.data ?? {}));
-      this.sql.exec("INSERT INTO settings (key, value) VALUES ('game', ?), ('seeded', '1'), ('content_v', '1')", JSON.stringify(DEFAULT_SETTINGS));
+      this.sql.exec("INSERT INTO settings (key, value) VALUES ('game', ?), ('seeded', '1'), ('content_v', '2')", JSON.stringify(DEFAULT_SETTINGS));
     });
   }
 
@@ -88,18 +109,18 @@ export class Content extends DurableObject<Env> {
       if (!out[r.kind]) continue;
       out[r.kind].push({ id: r.id, text: r.text, data: JSON.parse(r.data || "{}") });
     }
-    // Only categories of an active pack.
+    // Only playable questions (16 answers, at least one right and one wrong) of an active pack.
     const keys = new Set(out.pack.map((c: GameItem) => c.data?.key));
-    out.category = out.category.filter((t: GameItem) => keys.has(t.data?.pack));
+    out.question = out.question.filter((t: GameItem) => keys.has(t.data?.pack) && playable(t.data));
     return out as GameContent;
   }
 
   // Active booster packs for the lobby (before a game loads the full content).
   async packs() {
     const count: Record<string, number> = {};
-    for (const r of this.sql.exec("SELECT data FROM items WHERE kind = 'category' AND active = 1").toArray() as any[]) {
-      const k = JSON.parse(r.data || "{}").pack;
-      count[k] = (count[k] ?? 0) + 1;
+    for (const r of this.sql.exec("SELECT data FROM items WHERE kind = 'question' AND active = 1").toArray() as any[]) {
+      const d = JSON.parse(r.data || "{}");
+      if (playable(d)) count[d.pack] = (count[d.pack] ?? 0) + 1;
     }
     return (this.sql.exec("SELECT text, data FROM items WHERE kind = 'pack' AND active = 1 ORDER BY id").toArray() as any[]).map((r) => {
       const d = JSON.parse(r.data || "{}");
@@ -143,7 +164,7 @@ export class Content extends DurableObject<Env> {
         if (req.method === "POST") {
           const kind = body.kind as Kind;
           if (!KINDS.includes(kind)) return json({ error: "Pick a type" }, 400);
-          const text = cleanText(body.text, kind === "pack" ? 40 : 80);
+          const text = cleanText(body.text, kind === "pack" ? 40 : 120);
           if (!text) return json({ error: "Text is required" }, 400);
           const row = this.sql.exec("INSERT INTO items (kind, text, data) VALUES (?, ?, ?) RETURNING *", kind, text, cleanData(kind, body.data ?? {})).one() as any;
           return json({ ...row, data: JSON.parse(row.data) });
@@ -152,7 +173,7 @@ export class Content extends DurableObject<Env> {
           const cur = this.sql.exec("SELECT * FROM items WHERE id = ?", id).toArray()[0] as any;
           if (!cur) return json({ error: "Not found" }, 404);
           const kind = cur.kind as Kind;
-          const text = body.text !== undefined ? cleanText(body.text, kind === "pack" ? 40 : 80) || cur.text : cur.text;
+          const text = body.text !== undefined ? cleanText(body.text, kind === "pack" ? 40 : 120) || cur.text : cur.text;
           const active = body.active !== undefined ? (body.active ? 1 : 0) : cur.active;
           const data = body.data !== undefined ? cleanData(kind, body.data, JSON.parse(cur.data || "{}")) : cur.data;
           const row = this.sql.exec("UPDATE items SET text = ?, active = ?, data = ? WHERE id = ? RETURNING *", text, active, data, id).one() as any;

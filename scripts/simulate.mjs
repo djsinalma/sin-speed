@@ -16,7 +16,6 @@ class Bot {
       const m = JSON.parse(e.data);
       if (m.t === "state") this.state = m;
       else if (m.t === "welcome") this.pid = m.pid;
-      else if (m.t === "term_ok" || m.t === "term_no") this.replies.push(m);
       else if (m.t === "error") this.errors.push(m);
     };
     this.send(present ? { t: "present" } : { t: "join", name: this.name });
@@ -27,12 +26,11 @@ class Bot {
     const t0 = Date.now();
     while (!fn()) { if (Date.now() - t0 > ms) throw new Error(`${this.name}: timeout waiting`); await sleep(20); }
   }
-  async term(text) {
-    const n = this.replies.length;
-    this.send({ t: "term", text, cid: n + 1 });
-    await this.until(() => this.replies.length > n);
-    await sleep(380); // flood guard is 350 ms
-    return this.replies[this.replies.length - 1];
+  // Lock the current question and wait for the server to move this driver on.
+  async lock(picks) {
+    const at = this.state.mine.at;
+    this.send({ t: "lock", q: at, picks });
+    await this.until(() => this.state.mine?.at > at || this.state.phase !== "race");
   }
   me() { return this.state.players.find((p) => p.id === this.pid); }
 }
@@ -51,119 +49,122 @@ async function room() {
   return code;
 }
 
-const { old, cur } = await settings({ timers: { gridSeconds: 1, raceSeconds: 20, checkSeconds: 2, flagSeconds: 4, resultSeconds: 1 }, target: { easy: 3, medium: 3, hard: 3 } });
+const { old, cur } = await settings({ timers: { gridSeconds: 1, questionSeconds: 30, lapSeconds: 2, revealSeconds: 30 } });
 const content = cur;
-assert.equal(content.items.filter((i) => i.kind === "pack").length, 6, "6 booster packs");
-for (const p of content.items.filter((i) => i.kind === "pack")) {
-  assert.equal(content.items.filter((i) => i.kind === "category" && i.data.pack === p.data.key).length, 50, `50 categories in ${p.text}`);
+const packs = content.items.filter((i) => i.kind === "pack");
+assert.equal(packs.length, 6, "6 booster packs");
+for (const p of packs) {
+  const qs = content.items.filter((i) => i.kind === "question" && i.data.pack === p.data.key);
+  assert.ok(qs.length >= 20, `20+ questions in ${p.text}`);
+  for (const q of qs) {
+    assert.equal(q.data.right.length + q.data.wrong.length, 16, `16 answers: ${q.text}`);
+    assert.equal(new Set([...q.data.right, ...q.data.wrong]).size, 16, `unique answers: ${q.text}`);
+  }
 }
-console.log("✓ 6 packs × 50 categories");
+assert.equal(content.items.filter((i) => i.kind === "category").length, 0, "old categories gone");
+console.log("✓ 6 packs, 20+ questions each, 16 unique answers per question");
+const truth = new Map(content.items.filter((i) => i.kind === "question").map((q) => [q.text, new Set(q.data.right)]));
+const rightIdx = (q) => q.tiles.map((t, i) => (truth.get(q.text).has(t) ? i : -1)).filter((i) => i >= 0);
 
 try {
-  // ---- game 1: 3 drivers, house rules only --------------------------------------------
   const code = await room();
-  const [a, b, c] = [new Bot("Ana"), new Bot("Ben"), new Bot("Cem")];
-  await a.join(code); await b.join(code); await c.join(code);
-  const tv = new Bot("TV"); await tv.join(code, { present: true });
+  const a = new Bot("Ace"), b = new Bot("Bob"), c = new Bot("Cleo"), tv = new Bot("TV");
+  await a.join(code); await b.join(code); await c.join(code); await tv.join(code, { present: true });
   assert.equal(a.state.hostId, a.pid);
-  a.send({ t: "custom_add", text: "Berlin nightclubs", diff: 1 });
-  await a.until(() => a.state.setup.custom.length === 1);
-  a.send({ t: "setup", packs: ["custom"], races: 3, level: "mixed" });
-  await a.until(() => a.state.setup.races === 3 && a.state.setup.packs?.length === 1);
-  b.send({ t: "setup", races: 7 }); // not the host: ignored
-  await sleep(200);
-  assert.equal(a.state.setup.races, 3);
-  console.log("✓ lobby setup (host only), house rules");
-
+  a.send({ t: "setup", count: 5, packs: ["electronic"] });
+  await a.until(() => a.state.setup.count === 5 && a.state.setup.packs?.[0] === "electronic");
+  b.send({ t: "setup", count: 12 }); await sleep(150);
+  assert.equal(a.state.setup.count, 5, "only the host sets up");
   a.send({ t: "start" });
   await a.until(() => a.state.phase === "grid");
-  assert.equal(a.state.race.text, "Berlin nightclubs");
-  assert.equal(a.state.race.target, 3);
-  assert.equal((await a.term("Berghain")).reason, "closed", "no terms before green");
+  b.send({ t: "lock", q: 0, picks: [0] }); await sleep(150);
+  assert.equal(b.state.mine.at, 0, "no locking before green");
   await a.until(() => a.state.phase === "race");
-  console.log("✓ grid -> race, nothing counts before green");
+  const r = a.state.race;
+  assert.equal(r.n, 5);
+  assert.ok(r.qs.every((q) => q.pack === "electronic" && q.tiles.length === 16 && q.ok === undefined), "answers hidden during the race");
+  assert.equal(tv.state.mine, null, "screen has no run");
+  assert.equal(new Set(r.qs.map((q) => q.text)).size, 5, "5 different questions");
 
-  assert.equal((await a.term("Berghain")).t, "term_ok");
-  let r = await b.term("berghain!");
-  assert.equal(r.reason, "taken"); assert.equal(r.by, a.pid);
-  assert.equal((await b.term("The Berghian")).reason, "taken", "typo + article still the same term");
-  assert.equal((await a.term("Berghain")).reason, "mine");
-  assert.equal((await b.term("Tresor")).t, "term_ok");
-  assert.equal((await c.term("Sisyphos")).t, "term_ok");
-  assert.equal((await c.term("x")).reason, "short");
-  console.log("✓ no repeats (case, punctuation, article, typo), own repeat, too short");
+  // Ace: all right, fast. Bob: picks everything. Cleo: 2 questions, then runs out of time.
+  for (const q of r.qs) await a.lock(rightIdx(q));
+  assert.equal(a.state.mine.done, true);
+  assert.equal(a.me().place, 1);
+  assert.equal(a.state.race.bonus[a.pid], 5, "speed bonus for the first");
+  assert.ok(a.state.race.lastLapAt, "last lap started");
+  assert.ok(a.state.phaseEndsAt - a.state.serverNow <= 2100, "last lap is short");
+  const before = b.state.mine.at;
+  b.send({ t: "lock", q: 3, picks: [1] }); await sleep(150);
+  assert.equal(b.state.mine.at, before, "out-of-order lock ignored");
+  for (const q of r.qs) await b.lock([...Array(16).keys(), 99, -1, 3]);
+  assert.equal(b.me().place, 2);
+  assert.equal(b.state.race.bonus[b.pid], 3);
+  const q0 = r.qs[0], q1 = r.qs[1];
+  const wrong0 = q0.tiles.map((_, i) => i).filter((i) => !rightIdx(q0).includes(i));
+  await c.lock([rightIdx(q0)[0], wrong0[0], wrong0[1]]); // 1 right, 2 wrong -> 0 (never below 0)
+  await c.lock(rightIdx(q1).slice(0, 2)); // 2 right -> 2
+  assert.ok(b.state.race.qs.every((q) => q.ok === undefined), "still hidden");
+  console.log("✓ race: own pace, out-of-order lock ignored, speed bonus 5/3, last lap, answers hidden");
 
-  // Flag out: a bogus term from Cem, Ana + Ben flag it (need = majority of the 2 others = 2).
-  await c.term("Bielefeld");
-  await c.until(() => c.state.race.entries.length === 4);
-  const bogus = c.state.race.entries.find((e) => e.text === "Bielefeld");
-  assert.equal(bogus.need, 2);
-  c.send({ t: "flag", id: bogus.id }); // own term: ignored
-  a.send({ t: "flag", id: bogus.id });
-  await a.until(() => a.state.race.entries.find((e) => e.id === bogus.id).flags.length === 1);
-  b.send({ t: "flag", id: bogus.id });
-  await a.until(() => a.state.race.entries.find((e) => e.id === bogus.id).out);
-  assert.equal(a.state.players.find((p) => p.id === c.pid).sins, 1, "flagged out = 1 sip");
-  assert.equal(a.state.players.find((p) => p.id === c.pid).count, 1);
-  assert.equal((await a.term("Bielefeld")).t, "term_ok", "a flagged-out term is free again");
-  console.log("✓ flagging: majority of the others throws a term out, sip, term free again");
-
-  // Ana crosses the line with a bogus term, the room flags it during the photo finish -> race goes on.
-  await a.term("KitKat"); // Ana: Berghain, Bielefeld, KitKat = 3 = target
-  await a.until(() => a.state.phase === "check");
-  assert.equal(a.state.race.checkPid, a.pid);
-  assert.equal((await b.term("Watergate")).reason, "closed", "typing paused during the photo finish");
-  const bie = a.state.race.entries.find((e) => e.text === "Bielefeld" && !e.out);
-  b.send({ t: "flag", id: bie.id }); c.send({ t: "flag", id: bie.id });
-  await a.until(() => a.state.phase === "race");
-  console.log("✓ photo finish: flagged winner goes back to racing");
-
-  await b.term("Watergate");
-  await b.term("Kater Blau"); // Ben: Tresor, Watergate, Kater Blau
-  await a.until(() => a.state.phase === "check" && a.state.race.checkPid === b.pid);
-  await a.until(() => a.state.phase === "result", 6000);
-  const res = a.state.race;
-  assert.equal(res.order[0], b.pid, "Ben wins");
-  assert.equal(res.order[1], a.pid, "Ana 2nd (2 terms)");
-  assert.equal(res.pts[b.pid], 11); assert.equal(res.pts[a.pid], 7); assert.equal(res.pts[c.pid], 5);
-  assert.equal(res.sips[c.pid], 2, "Cem: flagged + last");
-  assert.equal(tv.state.screen, true);
-  assert.ok(tv.state.race.order.length === 3, "TV sees the result");
-  console.log("✓ result: order, points 10/6/4 +1, last place drinks, TV in sync");
-
-  // Next races: the host skips through; only one custom category, so it repeats (pool refreshed).
-  await a.until(() => a.state.phase === "grid" && a.state.raceNo === 2);
-  for (let i = 0; i < 12 && a.state.phase !== "final"; i++) { a.send({ t: "skip" }); await sleep(250); }
+  await a.until(() => a.state.phase === "reveal", 5000);
+  const rv = a.state.race;
+  assert.equal(rv.reveal, 0);
+  assert.ok(rv.qs[0].ok && !rv.qs[1].ok, "only the revealed question shows its answers");
+  assert.equal(rv.qs[0].scores[a.pid], rightIdx(q0).length);
+  const bScore0 = Math.max(0, rightIdx(q0).length - (16 - rightIdx(q0).length));
+  assert.equal(rv.qs[0].scores[b.pid], bScore0, "picking everything scores max(0, right - wrong)");
+  assert.equal(rv.qs[0].scores[c.pid], 0, "never below 0");
+  assert.deepEqual(rv.qs[0].picks[c.pid].length, 3);
+  const low0 = Math.min(rightIdx(q0).length, bScore0, 0);
+  assert.deepEqual([...rv.qs[0].drink].sort(), [a.pid, b.pid, c.pid].filter((id) => rv.qs[0].scores[id] === low0).sort(), "worst drinks");
+  assert.equal(a.me().points, rightIdx(q0).length, "standings count up with the reveal");
+  for (let i = 1; i < 5; i++) { a.send({ t: "skip" }); await a.until(() => a.state.race.reveal === i); }
+  assert.equal(a.state.race.qs[2].scores[c.pid], 0, "unanswered question scores 0");
+  assert.equal(a.state.race.qs[2].picks[c.pid], null);
+  a.send({ t: "skip" });
   await a.until(() => a.state.phase === "final");
-  assert.equal(a.state.history.length, 3);
-  assert.equal(a.state.players.find((p) => p.id === b.pid).wins, 1);
-  console.log("✓ 3 races -> final, championship kept");
+  const total = (id) => a.state.race.qs.reduce((n, q) => n + q.scores[id], 0);
+  const P = (id) => a.state.players.find((p) => p.id === id);
+  assert.equal(P(a.pid).points, total(a.pid) + 5, "Ace: answers + bonus");
+  assert.equal(P(b.pid).points, total(b.pid) + 3, "Bob: answers + bonus");
+  assert.equal(P(c.pid).points, 2, "Cleo: 0 + 2");
+  assert.equal(P(a.pid).right, r.qs.reduce((n, q) => n + rightIdx(q).length, 0));
+  assert.equal(P(a.pid).wrong, 0);
+  const sips = (id) => a.state.race.qs.filter((q) => q.drink.includes(id)).length;
+  for (const id of [a.pid, b.pid, c.pid]) assert.equal(P(id).sins, sips(id), "sips = questions where you were worst");
+  assert.equal(sips(a.pid), 0, "the perfect driver never drinks");
+  console.log("✓ reveal one by one, scoring, never below 0, worst drinks, final = answers + speed bonus");
 
+  // Rematch: fresh questions.
+  const firstSet = r.qs.map((q) => q.text);
   a.send({ t: "again" });
   await a.until(() => a.state.phase === "lobby");
-  assert.equal(a.state.setup.custom.length, 1, "house rules survive a rematch");
+  a.send({ t: "start" });
+  await a.until(() => a.state.phase === "race");
+  assert.ok(a.state.race.qs.every((q) => !firstSet.includes(q.text)), "fresh questions in the rematch");
+  assert.equal(a.me().points, 0);
+  // Everyone finishes -> straight to the reveal, no waiting for the clock.
+  for (const x of [a, b, c]) for (let i = 0; i < 5; i++) await x.lock([]);
+  await a.until(() => a.state.phase === "reveal", 3000);
+  assert.ok(a.state.race.qs[0].drink.length === 0, "all tied: nobody drinks");
+  console.log("✓ rematch with fresh questions, all done = instant reveal, ties don't drink");
   for (const x of [a, b, c, tv]) x.ws.close();
 
-  // ---- game 2: 2 drivers, all packs, timer runs out -----------------------------------
+  // Mixed level, all packs, a driver drops mid-race.
   const code2 = await room();
-  const [d, e] = [new Bot("Dee"), new Bot("Eli")];
+  const d = new Bot("Dee"), e = new Bot("Eve");
   await d.join(code2); await e.join(code2);
-  d.send({ t: "setup", races: 3 });
-  await d.until(() => d.state.setup.races === 3);
+  d.send({ t: "setup", level: "hard" }); await d.until(() => d.state.setup.level === "hard");
   d.send({ t: "start" });
   await d.until(() => d.state.phase === "race");
-  const t1 = d.state.race;
-  assert.ok(content.items.some((i) => i.kind === "category" && i.text === t1.text), "drawn from the packs");
-  assert.equal(t1.target, { 1: 3, 2: 3, 3: 3 }[t1.diff]);
-  await d.term("alpha one"); await e.term("beta two"); await e.term("gamma three-ish");
-  d.send({ t: "skip" }); // host ends the race early: ranked by count
-  await d.until(() => d.state.phase === "result");
-  assert.equal(d.state.race.order[0], e.pid);
-  assert.equal(d.state.race.sips[d.pid], 1, "last place drinks");
-  await d.until(() => d.state.phase === "grid" && d.state.raceNo === 2);
-  assert.notEqual(d.state.race.text, t1.text, "fresh category");
-  console.log("✓ 2 drivers, packs, early end by count, fresh category next race");
-  for (const x of [d, e]) x.ws.close();
+  assert.equal(d.state.race.n, 8, "default 8 questions");
+  assert.ok(d.state.race.qs.every((q) => q.diff >= 2), "hard = medium + hard only");
+  assert.ok(new Set(d.state.race.qs.map((q) => q.pack)).size >= 3, "packs mixed");
+  for (let i = 0; i < 8; i++) await d.lock([]);
+  e.ws.close();
+  await d.until(() => d.state.phase === "reveal", 4000);
+  console.log("✓ difficulty filter, mixed packs, a dropped driver doesn't stall the race");
+  d.ws.close();
   console.log("\nAll checks passed.");
 } finally {
   await fetch(`${BASE}/api/admin/settings`, { method: "PUT", headers: ADMIN, body: JSON.stringify(old) });

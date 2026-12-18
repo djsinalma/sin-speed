@@ -37,7 +37,7 @@
     const $toast = document.getElementById("toast");
     let token = sessionStorage.getItem("sspeed:admin") || "";
     let data = null;
-    let tab = "category";
+    let tab = "question";
 
     function h(tag, attrs = {}, ...kids) {
       const el = document.createElement(tag);
@@ -80,8 +80,8 @@
       return inp;
     };
     const KIND = {
-      category: { tab: "Categories", add: "Add a category", hint: "A race category: everyone names matching terms. Difficulty sets the finish line (easy = many terms to name, hard = few).", ph: "Berlin nightclubs" },
-      pack: { tab: "Booster packs", add: "Add a booster pack", hint: "A pack groups categories. Hosts pick packs in the lobby. Switch a pack off to hide all its categories.", ph: "Berlin After Dark" },
+      question: { tab: "Questions", add: "Add a question", hint: "A question with exactly 16 answers: write the right ones and the wrong ones, one per line (right + wrong = 16, at least 1 of each). The game shuffles them into a 4x4 grid.", ph: "Which of these are Berlin clubs?" },
+      pack: { tab: "Booster packs", add: "Add a booster pack", hint: "A pack groups questions. Hosts pick packs in the lobby. Switch a pack off to hide all its questions.", ph: "Berlin After Dark" },
     };
     const DIFFS = [[1, "easy"], [2, "medium"], [3, "hard"]];
     const select = (opts, cur, onchange) => { const el = h("select", { class: "input", onchange: (e) => onchange(e.target.value) }, opts.map(([v, l]) => h("option", { value: v, selected: String(v) === String(cur) }, l))); return el; };
@@ -92,30 +92,35 @@
       const packOpts = packs.map((p) => [p.data.key, p.text]);
       const text = h("input", { class: "input", placeholder: k.ph, maxlength: kind === "pack" ? 40 : 80 });
       let newPack = packOpts[0]?.[0] ?? "", newDiff = 2;
-      const extra = kind === "category"
-        ? h("div", { class: "row" }, select(packOpts, newPack, (v) => (newPack = v)), select(DIFFS, newDiff, (v) => (newDiff = Number(v))))
+      const rightIn = kind === "question" ? h("textarea", { class: "input", rows: 6, placeholder: "Right answers, one per line" }) : null;
+      const wrongIn = kind === "question" ? h("textarea", { class: "input", rows: 6, placeholder: "Wrong answers, one per line" }) : null;
+      const extra = kind === "question"
+        ? h("div", { style: "display:grid;gap:8px" }, h("div", { class: "row" }, select(packOpts, newPack, (v) => (newPack = v)), select(DIFFS, newDiff, (v) => (newDiff = Number(v)))), h("div", { class: "grid2" }, rightIn, wrongIn), countEl(rightIn, wrongIn))
         : h("input", { class: "input", placeholder: "Short description (blurb)", maxlength: 140 });
       const key = kind === "pack" ? h("input", { class: "input", placeholder: "Key (lowercase, no spaces), e.g. berlinnight", maxlength: 24 }) : null;
       const add = async () => {
-        const body = { kind, text: text.value, data: kind === "category" ? { pack: newPack, diff: newDiff } : { key: key.value, blurb: extra.value } };
+        const body = { kind, text: text.value, data: kind === "question" ? { pack: newPack, diff: newDiff, right: lines(rightIn.value), wrong: lines(wrongIn.value) } : { key: key.value, blurb: extra.value } };
+        if (kind === "question" && lines(rightIn.value).length + lines(wrongIn.value).length !== 16) return toast("Right + wrong must be exactly 16 answers.");
         await api("POST", "items", body); toast("Added"); await reload();
       };
       const filter = h("select", { class: "input" }, h("option", { value: "" }, "All packs"), packOpts.map(([v, l]) => h("option", { value: v, selected: v === kindTab.filter }, l)));
       filter.addEventListener("change", () => { kindTab.filter = filter.value; render(); });
-      const rows = data.items.filter((it) => it.kind === kind && (kind !== "category" || !kindTab.filter || it.data.pack === kindTab.filter));
+      const rows = data.items.filter((it) => it.kind === kind && (kind !== "question" || !kindTab.filter || it.data.pack === kindTab.filter));
       return [
         h("div", { class: "card" }, h("span", { class: "label" }, k.add), h("p", { class: "muted", style: "font-size:13px;margin:0" }, k.hint),
           text, key, extra, h("button", { class: "btn", onclick: add }, "Add")),
-        kind === "category" ? filter : null,
+        kind === "question" ? filter : null,
         h("span", { class: "pixel muted" }, `${rows.filter((r) => r.active).length} active · ${rows.length} total`),
         h("div", { class: "list" }, rows.map((it) => h("div", { class: `item ${it.active ? "" : "off"}` },
           h("div", { style: "display:grid;gap:4px" },
             kind === "pack" ? h("span", { class: "tag" }, it.data.key) : null,
             editable(it.text, async (v) => { await api("PUT", "items/" + it.id, { text: v }); toast("Saved"); await reload(); }),
-            kind === "category"
-              ? h("div", { class: "row", style: "gap:6px;padding-left:8px" },
-                  select(packOpts, it.data.pack, async (v) => { await api("PUT", "items/" + it.id, { data: { ...it.data, pack: v } }); toast("Saved"); await reload(); }),
-                  select(DIFFS, it.data.diff, async (v) => { await api("PUT", "items/" + it.id, { data: { ...it.data, diff: Number(v) } }); toast("Saved"); await reload(); }))
+            kind === "question"
+              ? h("div", { style: "display:grid;gap:6px;padding-left:8px" },
+                  h("div", { class: "row", style: "gap:6px" },
+                    select(packOpts, it.data.pack, async (v) => { await api("PUT", "items/" + it.id, { data: { ...it.data, pack: v } }); toast("Saved"); await reload(); }),
+                    select(DIFFS, it.data.diff, async (v) => { await api("PUT", "items/" + it.id, { data: { ...it.data, diff: Number(v) } }); toast("Saved"); await reload(); })),
+                  answersEditor(it))
               : h("div", { class: "row", style: "gap:6px;padding-left:8px" }, h("span", { class: "pixel muted", style: "font-size:9px" }, "blurb"),
                   editable(it.data.blurb || "", async (v) => { await api("PUT", "items/" + it.id, { data: { ...it.data, blurb: v } }); toast("Saved"); await reload(); }),
                   h("input", { type: "color", value: it.data.color || "#fc048c", onchange: async (e) => { await api("PUT", "items/" + it.id, { data: { ...it.data, color: e.target.value } }); toast("Saved"); await reload(); } }))),
@@ -125,13 +130,29 @@
       ];
     }
 
+    const lines = (v) => String(v || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    function countEl(rightIn, wrongIn) {
+      const el = h("span", { class: "pixel muted" }, "");
+      const upd = () => { const r = lines(rightIn.value).length, w = lines(wrongIn.value).length; el.textContent = `${r} right + ${w} wrong = ${r + w}/16 ${r + w === 16 && r && w ? "✓" : ""}`; };
+      rightIn.addEventListener("input", upd); wrongIn.addEventListener("input", upd); upd();
+      return el;
+    }
+    function answersEditor(it) {
+      const r = h("textarea", { class: "input", rows: 5 }); r.value = (it.data.right || []).join("\n");
+      const w = h("textarea", { class: "input", rows: 5 }); w.value = (it.data.wrong || []).join("\n");
+      const save = async () => {
+        if (lines(r.value).length + lines(w.value).length !== 16) return toast("Right + wrong must be exactly 16 answers.");
+        await api("PUT", "items/" + it.id, { data: { ...it.data, right: lines(r.value), wrong: lines(w.value) } }); toast("Saved"); await reload();
+      };
+      return h("details", {}, h("summary", { class: "pixel muted", style: "font-size:9px;cursor:pointer" }, `answers · ${(it.data.right || []).length} right / ${(it.data.wrong || []).length} wrong`),
+        h("div", { class: "grid2", style: "margin-top:6px" }, h("label", {}, h("span", { style: "font-size:13px" }, "Right"), r), h("label", {}, h("span", { style: "font-size:13px" }, "Wrong"), w)),
+        h("div", { class: "row", style: "justify-content:space-between;margin-top:6px" }, countEl(r, w), h("button", { class: "btn btn--small", style: "width:auto", onclick: save }, "Save answers")));
+    }
     const LABELS = {
-      easy: "Terms to win an easy category", medium: "Terms to win a medium category", hard: "Terms to win a hard category",
-      first: "Points for 1st", second: "Points for 2nd", third: "Points for 3rd", finish: "Points for every car that scored",
-      last: "Sips for last place", flagged: "Sips for a term the room flagged out",
-      gridSeconds: "Start lights (seconds)", raceSeconds: "Max race time (seconds)", checkSeconds: "Photo finish: time to flag the winner's terms (seconds)",
-      flagSeconds: "Time to flag a new term (seconds)", resultSeconds: "Result screen (seconds)",
-      minPlayers: "Minimum players", maxPlayers: "Maximum players", races: "Default races per game",
+      right: "Points per right pick", wrong: "Minus per wrong pick", speedFirst: "Speed bonus 1st across", speedSecond: "Speed bonus 2nd across", speedThird: "Speed bonus 3rd across",
+      worst: "Sips for the worst score on a question",
+      gridSeconds: "Start lights (seconds)", questionSeconds: "Race time per question (seconds)", lapSeconds: "Last lap after the first car finishes (seconds)", revealSeconds: "Reveal per question (seconds)",
+      minPlayers: "Minimum players", maxPlayers: "Maximum players", questions: "Default questions per race",
     };
     function settingsTab() {
       const s = structuredClone(data.settings);
@@ -139,7 +160,7 @@
         h("div", { class: "grid2" }, Object.entries(s[key]).map(([k, v]) => h("label", {}, h("span", { style: "font-size:14px" }, LABELS[k] || k),
           h("input", { class: "input", type: "number", min: 0, value: v, onchange: (e) => (s[key][k] = Number(e.target.value)) })))));
       return [
-        h("p", { class: "muted", style: "font-size:13px" }, "With 7+ drivers the finish line moves 1 term closer, with 10+ 2 terms (minimum 2)."), group("Finish line", "target"), group("Points", "points"), group("Sips", "sips"), group("Timers", "timers"), group("Game", "game"),
+        h("p", { class: "muted", style: "font-size:13px" }, "A question never scores below 0. Max race time = questions × time per question."), group("Points", "points"), group("Sips", "sips"), group("Timers", "timers"), group("Game", "game"),
         h("button", { class: "btn", onclick: async () => { data.settings = await api("PUT", "settings", s); toast("Settings saved. New games use them."); render(); } }, "Save settings"),
         h("button", { class: "link", onclick: async () => { if (confirm("Reset all settings to default?")) { data.settings = await api("DELETE", "settings"); render(); } } }, "Reset to defaults"),
       ];

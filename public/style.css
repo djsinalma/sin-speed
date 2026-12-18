@@ -918,3 +918,68 @@ body:has(.screen--race) .fx { bottom: calc(84px + env(safe-area-inset-bottom)); 
 .pres--final .pres__main { display: grid; justify-items: center; text-align: center; }
 .pres--final .podium { justify-items: center; width: 100%; }
 body[data-bg="home"] .is-present .bg__shade, .is-present[data-bg="home"] .bg__shade { background: linear-gradient(rgba(10, 8, 20, 0.6), rgba(10, 8, 20, 0.4) 40%, rgba(10, 8, 20, 0.7)); }
+
+/* ---- 4x4 answer grid ------------------------------------------------------------------ */
+.qcard { --pc: var(--pink); display: grid; gap: 10px; padding: 14px; border-radius: 16px; background: rgba(12, 8, 22, 0.88);
+  border: 1px solid color-mix(in srgb, var(--pc) 55%, transparent); box-shadow: 0 0 26px color-mix(in srgb, var(--pc) 22%, transparent); animation: in 0.35s var(--pop) both; }
+.qcard__q { margin: 0; font-family: var(--display); font-size: clamp(20px, 5.6vw, 28px); line-height: 1.12; color: #fff; text-shadow: 0 0 16px color-mix(in srgb, var(--pc) 55%, transparent); }
+.qcard.is-locked .tiles { opacity: 0.5; pointer-events: none; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.tile { position: relative; display: flex; align-items: center; justify-content: center; min-height: 62px; padding: 6px 4px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06); border: 1.5px solid rgba(255, 255, 255, 0.14); color: #f2f2f2; font: 600 12.5px/1.15 var(--body, inherit);
+  text-align: center; overflow-wrap: anywhere; hyphens: auto; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease; animation: tilein 0.32s var(--pop) both; animation-delay: var(--d); }
+.tile:active { transform: scale(0.95); }
+.tile.is-on { background: color-mix(in srgb, var(--cyan) 26%, rgba(10, 8, 20, 0.9)); border-color: var(--cyan); color: #fff; box-shadow: 0 0 14px rgba(0, 224, 255, 0.45), inset 0 0 10px rgba(0, 224, 255, 0.25); }
+.tile.is-on::after { content: "✓"; position: absolute; top: 2px; right: 5px; font-size: 11px; color: var(--cyan); }
+.no-anim .tile { animation: none; }
+@keyframes tilein { from { opacity: 0; transform: translateY(6px) scale(0.94); } }
+.lock { font-family: var(--display); letter-spacing: 0.02em; }
+
+/* reveal */
+.tiles--reveal .tile { cursor: default; animation: tileflip 0.5s var(--pop) both; animation-delay: calc(var(--d) * 2); }
+.tile.is-right { background: rgba(46, 230, 140, 0.16); border-color: rgba(46, 230, 140, 0.75); color: #eafff4; }
+.tile.is-wrong { opacity: 0.42; }
+.tile.is-hit { box-shadow: 0 0 0 3px #2ee68c, 0 0 16px rgba(46, 230, 140, 0.6); opacity: 1; }
+.tile.is-miss { box-shadow: 0 0 0 3px #ff3b4a, 0 0 14px rgba(255, 59, 74, 0.55); opacity: 1; background: rgba(255, 59, 74, 0.14); }
+.tile.is-hit::after { content: "✓"; position: absolute; top: 2px; right: 5px; font-size: 11px; color: #2ee68c; }
+.tile.is-miss::after { content: "✗"; position: absolute; top: 2px; right: 5px; font-size: 11px; color: #ff6b77; }
+@keyframes tileflip { from { transform: rotateX(90deg); opacity: 0; } }
+.tile__who { position: absolute; left: 4px; bottom: 4px; display: flex; align-items: center; }
+.tile__who img { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #121212; margin-right: -8px; object-fit: cover; }
+.tile__who b { margin-left: 12px; font-size: 12px; }
+.legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0; font-size: 12px; }
+.lg { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-left: 6px; }
+.lg--right { background: rgba(46, 230, 140, 0.4); border: 1px solid #2ee68c; margin-left: 0; }
+.lg--hit { box-shadow: 0 0 0 2px #2ee68c; }
+.lg--miss { box-shadow: 0 0 0 2px #ff3b4a; }
+.qscores .pos { grid-template-columns: 30px 1fr auto auto; }
+.qscores .pos__pts { white-space: nowrap; }
+.tile { -webkit-hyphens: auto; hyphens: auto; }
+.tile--s { font-size: 11.5px; }
+.tile--xs { font-size: 10.5px; letter-spacing: -0.01em; }
+.qcard--tv .rhead__pack { font-size: 13px; }
+.qscores .avatar { width: 28px; height: 28px; }
+
+/* race extras */
+.lastlap { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--cyan);
+  background: rgba(0, 224, 255, 0.1); animation: in 0.3s var(--pop) both, lappulse 1.2s ease-in-out infinite alternate; }
+.lastlap b { color: #fff; }
+@keyframes lappulse { to { box-shadow: 0 0 22px rgba(0, 224, 255, 0.45); } }
+.done { text-align: center; }
+.done__place { margin: 4px 0; font-family: var(--display); font-size: 44px; color: var(--cyan); text-shadow: 0 0 20px rgba(0, 224, 255, 0.6); }
+.lane.is-done .lane__n { color: var(--cyan); }
+
+/* big screen */
+.lb { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.lb li { display: grid; grid-template-columns: 54px 44px 1fr auto; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); font-size: 22px; transition: background 0.3s; }
+.lb li.is-done { background: rgba(0, 224, 255, 0.12); }
+.lb .avatar { width: 44px; height: 44px; }
+.lb__n { font-size: 12px; color: var(--cyan); }
+.lb__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.lb__at { font-family: var(--display); }
+.qcard--tv { padding: 2.2vh 2vw; }
+.qcard--tv .qcard__q { font-size: clamp(28px, 3.2vw, 56px); }
+.tiles--tv { gap: 1vh; }
+.tiles--tv .tile { min-height: 11vh; font-size: clamp(16px, 1.45vw, 28px); border-radius: 14px; }
+.tiles--tv .tile__who img { width: 3.2vh; height: 3.2vh; }

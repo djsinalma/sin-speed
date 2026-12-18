@@ -1,13 +1,13 @@
 // Game room: one Durable Object per room code.
-// It is the single source of truth for a game: players, the championship, the current race and every term.
+// It is the single source of truth for a game: players, the questions, every driver's run and the reveal.
 //
-// Flow: lobby -> grid (category shown, start lights) -> race (everyone types terms, first to the target wins)
-// -> check (photo finish: the room can still throw out the winner's terms) -> result -> grid ... -> final.
+// Flow: lobby -> grid (start lights) -> race -> reveal (one question at a time) -> final.
 //
-// Terms: a term counts once per race. Whoever names it first owns it, a repeat is refused for everyone
-// (matching ignores case, accents, punctuation, "the" and small typos). There is no answer list: the room is
-// the referee. Every new term can be flagged by the others for a few seconds; a majority of the other drivers
-// throws it out, the car rolls back and the term is free again.
+// The race: everyone gets the same questions in the same order. Each question shows 16 answers in a 4x4 grid,
+// some right, some wrong. A driver taps the ones they think are right and locks in; every locked question moves
+// their car one step closer to the line. Nobody sees what was right until the reveal after the race.
+// Each right pick scores, each wrong pick costs (never below 0 per question). The first three across the line
+// get a speed bonus on top. Once the first car crosses, the others have one last lap to finish.
 import { DurableObject } from "cloudflare:workers";
 import type { GameContent } from "./content";
 import type { Settings } from "./seed";
@@ -15,7 +15,7 @@ import type { Env } from "./worker";
 import { AVATARS, AVATAR_IDS } from "./avatars";
 import { BUILD } from "./build";
 
-type Phase = "lobby" | "grid" | "race" | "check" | "result" | "final";
+type Phase = "lobby" | "grid" | "race" | "reveal" | "final";
 type Level = "easy" | "mixed" | "hard";
 
 interface Player {
@@ -26,42 +26,38 @@ interface Player {
   joinedAt: number;
   color: number;
   avatar: string;
-  points: number; // championship points
-  wins: number;
-  podiums: number;
-  terms: number; // valid terms this game
-  flagged: number; // own terms the room threw out
+  points: number; // this game, counted up during the reveal (+ speed bonus at the end)
+  right: number; // right picks this game (counted during the reveal)
+  wrong: number;
   sins: number; // sips this game
 }
 
-interface Entry {
-  id: number;
-  pid: string;
+interface Question {
   text: string;
-  norm: string;
-  at: number;
-  flags: string[];
-  out: boolean;
+  pack: string;
+  diff: number;
+  tiles: string[]; // 16 answers, shuffled
+  ok: boolean[]; // which tiles are right
+}
+
+interface Run {
+  at: number; // index of the question this driver is on (= questions locked)
+  picks: number[][]; // tile indexes per locked question
+  doneAt: number | null;
 }
 
 interface Race {
-  no: number;
-  text: string; // the category
-  pack: string; // pack key or "custom"
-  diff: number;
-  target: number;
+  n: number;
   startsAt: number; // green light
-  entries: Entry[];
-  nextId: number;
-  checkPid: string | null; // who crossed the line, during the photo finish
-  resumeMs: number; // race time left when the photo finish started
-  order: string[]; // final order
-  pts: Record<string, number>;
-  sips: Record<string, number>;
-  why: Record<string, string>;
+  lastLapAt: number | null; // when the first car crossed the line
+  qs: Question[];
+  runs: Record<string, Run>;
+  finishers: string[]; // order across the line
+  bonus: Record<string, number>;
+  reveal: number; // question being revealed, -1 before the reveal
+  scores: Record<string, number[]>; // per driver, per question (filled when the race ends)
+  drink: string[][]; // per question: who scored worst
 }
-
-interface CustomCat { text: string; diff: number }
 
 interface RoomState {
   build?: string;
@@ -78,20 +74,16 @@ interface RoomState {
   // lobby choices (host)
   packs: string[] | null; // null = all packs
   level: Level;
-  races: number;
-  custom: CustomCat[];
+  count: number; // questions per race, 0 = default
   packList?: { key: string; name: string; blurb: string; color: string; count: number }[]; // for the lobby, before a game loaded content
   // the game
-  raceNo: number;
-  totalRaces: number;
-  seen: string[]; // categories already raced in this room (kept across rematches, so they stay fresh)
+  seen: string[]; // questions already played in this room (kept across rematches, so they stay fresh)
   race: Race | null;
-  history: { no: number; text: string; order: string[] }[];
 }
 
 const IDLE_TTL_MS = 3 * 60 * 60 * 1000;
 const PLAYER_COLORS = 8;
-const MAX_ENTRIES = 400;
+const COUNTS = [5, 8, 10, 12];
 
 function clean(v: unknown, max: number): string {
   return String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -109,43 +101,15 @@ export function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-// "The Berghain!" / "berghain" / "Berghäin" -> "berghain". Plural "s" and leading articles don't make a new term.
-export function normTerm(t: string): string {
-  let s = t.toLowerCase().replace(/ß/g, "ss").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  s = s.replace(/&/g, " and ").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
-  s = s.replace(/^(the|der|die|das|le|la|el|a|an) /, "");
-  s = s.replace(/ /g, "");
-  if (s.length > 4 && s.endsWith("s")) s = s.slice(0, -1);
-  return s;
-}
-// Edit distance with swapped neighbours counting as one typo ("Berghian" -> "Berghain"). Stops early past max.
-function lev(a: string, b: string, max: number): number {
-  if (Math.abs(a.length - b.length) > max) return max + 1;
-  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) d[0][j] = j;
-  for (let i = 1; i <= a.length; i++) {
-    let best = Infinity;
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-      best = Math.min(best, d[i][j]);
-    }
-    if (best > max) return max + 1;
-  }
-  return d[a.length][b.length];
-}
-// Same term, allowing a typo or two in longer words ("Berghian" = "Berghain").
-export function sameTerm(a: string, b: string): boolean {
-  if (a === b) return true;
-  const n = Math.min(a.length, b.length);
-  const max = n >= 9 ? 2 : n >= 5 ? 1 : 0;
-  return max > 0 && lev(a, b, max) <= max;
+// Score of one locked question: +right per right pick, -wrong per wrong pick, never below 0.
+export function scorePicks(picks: number[], ok: boolean[], pts: { right: number; wrong: number }): number {
+  let r = 0, w = 0;
+  for (const i of picks) ok[i] ? r++ : w++;
+  return Math.max(0, r * pts.right - w * pts.wrong);
 }
 
 export class Room extends DurableObject<Env> {
   state: RoomState | null = null;
-  lastTerm = new Map<string, number>(); // flood guard, in memory only
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -155,7 +119,8 @@ export class Room extends DurableObject<Env> {
       if (s && s.build !== BUILD) {
         // Room from an older version: keep the code and the players, drop any game in progress.
         s.build = BUILD;
-        s.packs = s.packs ?? null; s.level = s.level ?? "mixed"; s.races = s.races ?? 0; s.custom = s.custom ?? []; s.seen = s.seen ?? [];
+        s.packs = s.packs ?? null; s.level = s.level ?? "mixed"; s.count = COUNTS.includes(s.count) ? s.count : 0; s.seen = s.seen ?? [];
+        delete (s as any).custom; delete (s as any).races; delete (s as any).history;
         this.resetGame(s);
         const ids = AVATARS.map((a) => a.id);
         for (const p of Object.values(s.players ?? {})) {
@@ -167,11 +132,13 @@ export class Room extends DurableObject<Env> {
     });
   }
 
-  resetPlayer(p: Player) { p.points = 0; p.wins = 0; p.podiums = 0; p.terms = 0; p.flagged = 0; p.sins = 0; }
+  resetPlayer(p: Player) {
+    p.points = 0; p.right = 0; p.wrong = 0; p.sins = 0;
+    for (const k of ["wins", "podiums", "terms", "flagged"]) delete (p as any)[k];
+  }
 
   resetGame(s: RoomState) {
-    s.phase = "lobby"; s.phaseEndsAt = null; s.settings = null; s.content = null;
-    s.raceNo = 0; s.totalRaces = 0; s.race = null; s.history = [];
+    s.phase = "lobby"; s.phaseEndsAt = null; s.settings = null; s.content = null; s.race = null;
   }
 
   async save() {
@@ -191,7 +158,7 @@ export class Room extends DurableObject<Env> {
   async create(code: string): Promise<boolean> {
     if (this.state && Date.now() - this.state.lastActivity < IDLE_TTL_MS) return false;
     const now = Date.now();
-    const s = { build: BUILD, code, createdAt: now, lastActivity: now, hostId: null, players: {}, gameNo: 0, packs: null, level: "mixed", races: 0, custom: [], seen: [] } as unknown as RoomState;
+    const s = { build: BUILD, code, createdAt: now, lastActivity: now, hostId: null, players: {}, gameNo: 0, packs: null, level: "mixed", count: 0, seen: [] } as unknown as RoomState;
     this.resetGame(s);
     this.state = s;
     await this.save();
@@ -247,33 +214,16 @@ export class Room extends DurableObject<Env> {
         me.avatar = msg.id;
         return this.commit();
       case "setup": {
-        // Host picks booster packs, difficulty and the number of races in the lobby.
+        // Host picks booster packs, difficulty and the number of questions in the lobby.
         if (!isHost || s.phase !== "lobby") return;
         if (Array.isArray(msg.packs)) s.packs = msg.packs.map((x: unknown) => clean(x, 24)).filter(Boolean).slice(0, 40);
         if (msg.packs === null) s.packs = null;
         if (["easy", "mixed", "hard"].includes(msg.level)) s.level = msg.level;
-        if ([3, 5, 7, 10].includes(Number(msg.races))) s.races = Number(msg.races);
+        if (COUNTS.includes(Number(msg.count))) s.count = Number(msg.count);
         return this.commit();
       }
-      case "custom_add": {
-        if (!isHost || s.phase !== "lobby") return;
-        const text = clean(msg.text, 60);
-        if (text.length < 3) return this.sendError(ws, "bad_custom", "Name the category, e.g. \"Things in a Späti\".");
-        if (s.custom.length >= 30) return this.sendError(ws, "too_many", "30 custom categories max.");
-        if (s.custom.some((c) => c.text.toLowerCase() === text.toLowerCase())) return this.sendError(ws, "dupe", "You already have that one.");
-        s.custom.push({ text, diff: [1, 2, 3].includes(Number(msg.diff)) ? Number(msg.diff) : 2 });
-        if (s.packs && !s.packs.includes("custom")) s.packs.push("custom");
-        return this.commit();
-      }
-      case "custom_del": {
-        if (!isHost || s.phase !== "lobby") return;
-        s.custom = s.custom.filter((_, i) => i !== Number(msg.i));
-        return this.commit();
-      }
-      case "term":
-        return this.onTerm(ws, pid, msg);
-      case "flag":
-        return this.onFlag(pid, Number(msg.id));
+      case "lock":
+        return this.onLock(ws, pid, msg);
       case "skip":
         if (!isHost || s.phase === "lobby" || s.phase === "final") return;
         return this.advance();
@@ -288,8 +238,8 @@ export class Room extends DurableObject<Env> {
           if (a?.pid === msg.pid) { other.send(JSON.stringify({ t: "kicked" })); other.close(4000, "kicked"); }
         }
         delete s.players[msg.pid];
-        if (s.race) for (const e of s.race.entries) e.flags = e.flags.filter((f) => f !== msg.pid);
-        this.checkFlags();
+        if (s.race) { delete s.race.runs[msg.pid]; s.race.finishers = s.race.finishers.filter((f) => f !== msg.pid); }
+        if (s.phase === "race" && this.allDone()) return this.finishRace();
         return this.commit();
       }
     }
@@ -314,6 +264,7 @@ export class Room extends DurableObject<Env> {
     s.players[pid].connected = false;
     if (s.phase === "lobby" && !s.gameNo) delete s.players[pid];
     if (s.hostId === pid) s.hostId = this.connectedIds()[0] ?? s.hostId;
+    if (s.phase === "race" && this.allDone()) return this.finishRace();
     await this.commit();
   }
 
@@ -363,6 +314,8 @@ export class Room extends DurableObject<Env> {
       this.resetPlayer(player);
       s.players[player.id] = player;
     }
+    // Joining mid-race: start from the first question (the clock is the same for everyone).
+    if (s.race && (s.phase === "grid" || s.phase === "race") && !s.race.runs[player.id]) s.race.runs[player.id] = { at: 0, picks: [], doneAt: null };
     if (!s.hostId || !s.players[s.hostId] || !s.players[s.hostId].connected) s.hostId = player.id;
     if (!s.packList || s.phase === "lobby") s.packList = (await this.contentStub().packs()) as unknown as RoomState["packList"];
     ws.serializeAttachment({ pid: player.id });
@@ -378,14 +331,36 @@ export class Room extends DurableObject<Env> {
     await this.commit();
   }
 
-  // The categories this game draws from: chosen packs, chosen difficulty, plus the room's own.
-  pool(): { text: string; pack: string; diff: number }[] {
+  // The questions this game draws from: chosen packs and difficulty.
+  pool(): { text: string; pack: string; diff: number; right: string[]; wrong: string[] }[] {
     const s = this.state!;
     const want = (p: string) => !s.packs || s.packs.includes(p);
     const lvl = (d: number) => s.level === "easy" ? d <= 2 : s.level === "hard" ? d >= 2 : true;
-    const out = (s.content?.category ?? []).filter((c) => want(c.data.pack) && lvl(c.data.diff)).map((c) => ({ text: c.text, pack: c.data.pack as string, diff: Number(c.data.diff) || 2 }));
-    if (want("custom")) for (const c of s.custom) out.push({ text: c.text, pack: "custom", diff: c.diff });
-    return out;
+    return (s.content?.question ?? [])
+      .filter((q) => want(q.data.pack) && lvl(Number(q.data.diff) || 2))
+      .map((q) => ({ text: q.text, pack: q.data.pack as string, diff: Number(q.data.diff) || 2, right: q.data.right, wrong: q.data.wrong }));
+  }
+
+  // Draw n questions: fresh ones first, packs mixed (no pack twice in a row if it can be helped).
+  draw(n: number): Question[] {
+    const s = this.state!;
+    const pool = this.pool();
+    let fresh = shuffle(pool.filter((q) => !s.seen.includes(q.text)));
+    if (fresh.length < n) {
+      s.seen = s.seen.filter((t) => !pool.some((q) => q.text === t));
+      fresh = [...fresh, ...shuffle(pool.filter((q) => !fresh.includes(q)))];
+    }
+    const out: typeof pool = [];
+    while (out.length < n && fresh.length) {
+      const last = out[out.length - 1]?.pack;
+      const i = Math.max(0, fresh.findIndex((q) => q.pack !== last));
+      out.push(fresh.splice(i, 1)[0]);
+    }
+    s.seen = [...s.seen, ...out.map((q) => q.text)].slice(-600);
+    return out.map((q) => {
+      const tiles = shuffle([...q.right.map((t) => ({ t, ok: true })), ...q.wrong.map((t) => ({ t, ok: false }))]);
+      return { text: q.text, pack: q.pack, diff: q.diff, tiles: tiles.map((x) => x.t), ok: tiles.map((x) => x.ok) };
+    });
   }
 
   async startGame(ws: WebSocket) {
@@ -399,14 +374,20 @@ export class Room extends DurableObject<Env> {
     this.resetGame(s);
     s.content = content;
     s.settings = content.settings;
-    if (!this.pool().length) { s.content = null; s.settings = null; return this.sendError(ws, "no_content", "No categories in the chosen packs. Pick another pack or add your own."); }
+    if (!this.pool().length) { s.content = null; s.settings = null; return this.sendError(ws, "no_content", "No questions in the chosen packs. Pick another pack or difficulty."); }
     for (const p of Object.values(s.players)) {
       if (!p.connected) { delete s.players[p.id]; continue; }
       this.resetPlayer(p);
     }
     s.gameNo += 1;
-    s.totalRaces = s.races || s.settings.game.races;
-    await this.nextRace();
+    const qs = this.draw(s.count || s.settings.game.questions);
+    const grid = s.settings.timers.gridSeconds;
+    const runs: Record<string, Run> = {};
+    for (const id of this.connectedIds()) runs[id] = { at: 0, picks: [], doneAt: null };
+    s.race = { n: qs.length, startsAt: Date.now() + grid * 1000, lastLapAt: null, qs, runs, finishers: [], bonus: {}, reveal: -1, scores: {}, drink: [] };
+    s.content = null; // the questions are drawn, no need to keep the whole catalogue in the room
+    this.setPhase("grid", grid);
+    await this.commit();
   }
 
   // ---- Engine ----------------------------------------------------------------
@@ -420,154 +401,94 @@ export class Room extends DurableObject<Env> {
     s.phaseEndsAt = seconds ? Date.now() + seconds * 1000 : null;
   }
 
-  targetFor(diff: number): number {
-    const s = this.state!;
-    const t = s.settings!.target;
-    const base = diff <= 1 ? t.easy : diff >= 3 ? t.hard : t.medium;
-    // Big grids use up the answers faster, so the finish line moves closer.
-    const n = this.connectedIds().length;
-    return Math.max(2, base - (n >= 10 ? 2 : n >= 7 ? 1 : 0));
+  allDone(): boolean {
+    const r = this.state!.race;
+    if (!r) return false;
+    const ids = this.connectedIds().filter((id) => r.runs[id]);
+    return ids.length > 0 && ids.every((id) => r.runs[id].doneAt);
   }
 
-  async nextRace() {
-    const s = this.state!;
-    if (s.raceNo >= s.totalRaces || this.connectedIds().length < 2) { this.setPhase("final", null); return this.commit(); }
-    const pool = this.pool();
-    let fresh = pool.filter((c) => !s.seen.includes(c.text));
-    if (!fresh.length) { s.seen = s.seen.filter((t) => !pool.some((c) => c.text === t)); fresh = pool; }
-    // Mix the packs: prefer a pack that wasn't in the last race.
-    const lastPack = s.race?.pack;
-    const other = fresh.filter((c) => c.pack !== lastPack);
-    const cat = shuffle(other.length ? other : fresh)[0];
-    s.seen = [...s.seen, cat.text].slice(-600);
-    s.raceNo += 1;
-    const grid = s.settings!.timers.gridSeconds;
-    s.race = {
-      no: s.raceNo, text: cat.text, pack: cat.pack, diff: cat.diff, target: this.targetFor(cat.diff),
-      startsAt: Date.now() + grid * 1000, entries: [], nextId: 1, checkPid: null, resumeMs: 0, order: [], pts: {}, sips: {}, why: {},
-    };
-    this.setPhase("grid", grid);
-    await this.commit();
-  }
-
-  live(r: Race) { return r.entries.filter((e) => !e.out); }
-  countOf(r: Race, pid: string) { return r.entries.filter((e) => e.pid === pid && !e.out).length; }
-
-  async onTerm(ws: WebSocket, pid: string, msg: any) {
+  async onLock(ws: WebSocket, pid: string, msg: any) {
     const s = this.state!;
     const r = s.race;
-    const reject = (reason: string, text: string, by?: string) => ws.send(JSON.stringify({ t: "term_no", reason, text, by: by ?? null, id: msg.cid ?? null }));
-    if (s.phase !== "race" || !r) return reject("closed", String(msg.text ?? ""));
-    const text = clean(msg.text, 40);
-    const norm = normTerm(text);
-    if (norm.length < 2) return reject("short", text);
-    const now = Date.now();
-    if (now - (this.lastTerm.get(pid) ?? 0) < 350) return reject("slow", text);
-    this.lastTerm.set(pid, now);
-    if (r.entries.length >= MAX_ENTRIES) return reject("closed", text);
-    const dupe = this.live(r).find((e) => sameTerm(e.norm, norm));
-    if (dupe) return reject(dupe.pid === pid ? "mine" : "taken", dupe.text, dupe.pid);
-    const e: Entry = { id: r.nextId++, pid, text, norm, at: now, flags: [], out: false };
-    r.entries.push(e);
-    s.players[pid].terms += 1;
-    ws.send(JSON.stringify({ t: "term_ok", text, id: msg.cid ?? null, eid: e.id }));
-    if (this.countOf(r, pid) >= r.target) {
-      // Across the line. Photo finish: the room gets a few seconds to throw out a bogus term.
-      r.checkPid = pid;
-      r.resumeMs = Math.max(5000, (s.phaseEndsAt ?? now) - now);
-      this.setPhase("check", s.settings!.timers.checkSeconds);
+    if (s.phase !== "race" || !r) return this.sendError(ws, "closed", "The race isn't on right now.");
+    const run = (r.runs[pid] ??= { at: 0, picks: [], doneAt: null });
+    // A resend of a question that's already locked (flaky network): ignore quietly.
+    if (run.doneAt || Number(msg.q) !== run.at) return;
+    const picks = Array.isArray(msg.picks) ? [...new Set<number>(msg.picks.map(Number))].filter((i) => Number.isInteger(i) && i >= 0 && i < 16).sort((a, b) => a - b) : [];
+    run.picks[run.at] = picks;
+    run.at += 1;
+    if (run.at >= r.n) {
+      const now = Date.now();
+      run.doneAt = now;
+      r.finishers.push(pid);
+      const st = s.settings!.points;
+      const bonus = [st.speedFirst, st.speedSecond, st.speedThird][r.finishers.length - 1] ?? 0;
+      if (bonus) r.bonus[pid] = bonus;
+      // First car across the line: everybody else gets one last lap.
+      if (r.finishers.length === 1) {
+        r.lastLapAt = now;
+        s.phaseEndsAt = Math.min(s.phaseEndsAt ?? Infinity, now + s.settings!.timers.lapSeconds * 1000);
+      }
+      if (this.allDone()) return this.finishRace();
     }
     await this.commit();
   }
 
-  flagNeed(owner: string): number {
-    const others = this.connectedIds().filter((id) => id !== owner).length;
-    return Math.floor(others / 2) + 1; // majority of the other drivers
-  }
-
-  flaggable(e: Entry, now = Date.now()): boolean {
-    const s = this.state!;
-    const r = s.race!;
-    if (e.out) return false;
-    if (s.phase === "check") return e.pid === r.checkPid;
-    return s.phase === "race" && now - e.at <= s.settings!.timers.flagSeconds * 1000;
-  }
-
-  async onFlag(pid: string, id: number) {
-    const s = this.state!;
-    const r = s.race;
-    if (!r || (s.phase !== "race" && s.phase !== "check")) return;
-    const e = r.entries.find((x) => x.id === id);
-    if (!e || e.pid === pid || !this.flaggable(e)) return;
-    e.flags = e.flags.includes(pid) ? e.flags.filter((f) => f !== pid) : [...e.flags, pid];
-    this.checkFlags();
-    await this.commit();
-  }
-
-  // Throw out every term with enough flags. A photo finish without a full count goes back to racing.
-  checkFlags() {
-    const s = this.state!;
-    const r = s.race;
-    if (!r) return;
-    let changed = false;
-    for (const e of r.entries) {
-      if (e.out || e.flags.length < this.flagNeed(e.pid)) continue;
-      e.out = true; changed = true;
-      const p = s.players[e.pid];
-      if (p) { p.terms = Math.max(0, p.terms - 1); p.flagged += 1; this.addSips(e.pid, s.settings!.sips.flagged, `"${e.text}" got flagged`); }
-    }
-    if (changed && s.phase === "check" && r.checkPid && this.countOf(r, r.checkPid) < r.target) {
-      r.checkPid = null;
-      s.phase = "race";
-      s.phaseEndsAt = Date.now() + r.resumeMs;
-    }
-  }
-
-  addSips(pid: string, n: number, why: string) {
-    const s = this.state!;
-    const r = s.race;
-    if (!r || !s.players[pid] || n <= 0) return;
-    r.sips[pid] = (r.sips[pid] ?? 0) + n;
-    r.why[pid] = r.why[pid] ? `${r.why[pid]} + ${why}` : why;
-    s.players[pid].sins += n;
-  }
-
-  // Order: whoever crossed the line, then by valid terms, then who got their last term in first.
+  // Race over: score every question (hidden until the reveal), then reveal one by one.
   async finishRace() {
     const s = this.state!;
     const r = s.race!;
-    const st = s.settings!;
-    const ids = this.connectedIds().filter((id) => s.players[id]);
-    for (const e of r.entries) if (!ids.includes(e.pid) && s.players[e.pid]) ids.push(e.pid);
-    const last = (id: string) => Math.max(0, ...this.live(r).filter((e) => e.pid === id).map((e) => e.at));
-    r.order = ids.sort((a, b) =>
-      Number(b === r.checkPid) - Number(a === r.checkPid) || this.countOf(r, b) - this.countOf(r, a) || (last(a) || Infinity) - (last(b) || Infinity));
-    const table = [st.points.first, st.points.second, st.points.third];
-    r.order.forEach((id, i) => {
-      const n = this.countOf(r, id);
-      const pts = (n > 0 ? (table[i] ?? 0) : 0) + (n > 0 ? st.points.finish : 0);
-      r.pts[id] = pts;
-      s.players[id].points += pts;
-      if (i === 0 && n > 0) s.players[id].wins += 1;
-      if (i < 3 && n > 0) s.players[id].podiums += 1;
+    const pts = s.settings!.points;
+    const ids = Object.keys(r.runs).filter((id) => s.players[id]);
+    for (const id of ids) r.scores[id] = r.qs.map((q, i) => scorePicks(r.runs[id].picks[i] ?? [], q.ok, pts));
+    r.drink = r.qs.map((_, i) => {
+      if (ids.length < 2) return [];
+      const low = Math.min(...ids.map((id) => r.scores[id][i]));
+      const worst = ids.filter((id) => r.scores[id][i] === low);
+      return worst.length < ids.length ? worst : [];
     });
-    // Last place drinks (everyone tied for last).
-    if (r.order.length >= 2) {
-      const lowest = Math.min(...r.order.map((id) => this.countOf(r, id)));
-      const lastOnes = r.order.filter((id) => this.countOf(r, id) === lowest);
-      if (lastOnes.length < r.order.length) for (const id of lastOnes) this.addSips(id, st.sips.last, "last across the line");
-    }
-    s.history = [...s.history, { no: r.no, text: r.text, order: r.order }];
-    this.setPhase("result", st.timers.resultSeconds);
+    r.reveal = 0;
+    this.applyReveal(0);
+    this.setPhase("reveal", s.settings!.timers.revealSeconds);
     await this.commit();
+  }
+
+  // Count one revealed question into the standings.
+  applyReveal(i: number) {
+    const s = this.state!;
+    const r = s.race!;
+    for (const id of Object.keys(r.scores)) {
+      const p = s.players[id];
+      if (!p) continue;
+      p.points += r.scores[id][i];
+      for (const t of r.runs[id].picks[i] ?? []) r.qs[i].ok[t] ? p.right++ : p.wrong++;
+    }
+    for (const id of r.drink[i] ?? []) if (s.players[id]) s.players[id].sins += s.settings!.sips.worst;
   }
 
   // Timer ran out or the host skipped: take the default for the current phase.
   async advance() {
     const s = this.state!;
-    if (s.phase === "grid") { this.setPhase("race", s.settings!.timers.raceSeconds); if (s.race) s.race.startsAt = Date.now(); return this.commit(); }
-    if (s.phase === "race" || s.phase === "check") return this.finishRace();
-    if (s.phase === "result") return this.nextRace();
+    const r = s.race;
+    if (!r) { this.setPhase("lobby", null); return this.commit(); }
+    if (s.phase === "grid") {
+      this.setPhase("race", r.n * s.settings!.timers.questionSeconds);
+      r.startsAt = Date.now();
+      return this.commit();
+    }
+    if (s.phase === "race") return this.finishRace();
+    if (s.phase === "reveal") {
+      if (r.reveal + 1 < r.n) {
+        r.reveal += 1;
+        this.applyReveal(r.reveal);
+        this.setPhase("reveal", s.settings!.timers.revealSeconds);
+      } else {
+        for (const [id, b] of Object.entries(r.bonus)) if (s.players[id]) s.players[id].points += b;
+        this.setPhase("final", null);
+      }
+      return this.commit();
+    }
   }
 
   // ---- Views -----------------------------------------------------------------
@@ -580,15 +501,22 @@ export class Room extends DurableObject<Env> {
   }
 
   broadcast(closing?: WebSocket) {
+    const s = this.state!;
     const sockets = this.ctx.getWebSockets().filter((w) => w !== closing);
     const screens = sockets.filter((w) => w.readyState === WebSocket.OPEN && (w.deserializeAttachment() as any)?.screen).length;
     let view: string | null = null;
     for (const ws of sockets) {
       const att = ws.deserializeAttachment() as { pid: string | null; screen?: boolean } | null;
       if (!att?.pid && !att?.screen) continue;
-      // Everything in a race is public, so phones and the TV share one view; "me" is added per socket.
+      // One shared view; "me" and the driver's own picks ("mine", hidden from the others during the race) are added per socket.
       view ??= JSON.stringify({ ...this.view(), screens });
-      try { ws.send(att.screen ? view.replace('"me":null', '"me":null,"screen":true') : view.replace('"me":null', `"me":${JSON.stringify(att.pid)}`)); } catch { /* socket closing */ }
+      let out = view;
+      if (att.screen) out = out.replace('"me":null', '"me":null,"screen":true');
+      else {
+        const run = s.race?.runs[att.pid!];
+        out = out.replace('"me":null', `"me":${JSON.stringify(att.pid)}`).replace('"mine":null', `"mine":${JSON.stringify(run ? { at: run.at, picks: run.picks, done: !!run.doneAt } : null)}`);
+      }
+      try { ws.send(out); } catch { /* socket closing */ }
     }
   }
 
@@ -596,17 +524,19 @@ export class Room extends DurableObject<Env> {
     const s = this.state!;
     const r = s.race;
     const now = Date.now();
-    const players = Object.values(s.players).sort((a, b) => a.joinedAt - b.joinedAt).map((x) => ({
-      id: x.id, name: x.name, connected: x.connected, color: x.color, avatar: x.avatar,
-      points: x.points, wins: x.wins, podiums: x.podiums, terms: x.terms, flagged: x.flagged, sins: x.sins,
-      count: r ? this.countOf(r, x.id) : 0,
-    }));
-    const packs = s.content
-      ? s.content.pack.map((p) => ({ key: p.data.key, name: p.text, blurb: p.data.blurb ?? "", color: p.data.color ?? "#fc048c", count: s.content!.category.filter((c) => c.data.pack === p.data.key).length }))
-      : s.packList ?? [];
+    const players = Object.values(s.players).sort((a, b) => a.joinedAt - b.joinedAt).map((x) => {
+      const run = r?.runs[x.id];
+      const place = r ? r.finishers.indexOf(x.id) : -1;
+      return {
+        id: x.id, name: x.name, connected: x.connected, color: x.color, avatar: x.avatar,
+        points: x.points, right: x.right, wrong: x.wrong, sins: x.sins,
+        at: run?.at ?? 0, racing: !!run, place: place >= 0 ? place + 1 : null,
+      };
+    });
     const out: any = {
       t: "state",
       me: null,
+      mine: null,
       build: BUILD,
       serverNow: now,
       code: s.code,
@@ -614,21 +544,27 @@ export class Room extends DurableObject<Env> {
       phase: s.phase,
       phaseEndsAt: s.phaseEndsAt,
       gameNo: s.gameNo,
-      raceNo: s.raceNo,
-      totalRaces: s.totalRaces,
       players,
-      setup: { packs: s.packs, level: s.level, races: s.races || s.settings?.game.races || 5, custom: s.custom },
-      packs,
+      setup: { packs: s.packs, level: s.level, count: s.count || s.settings?.game.questions || 8, counts: COUNTS },
+      packs: s.packList ?? [],
       sips: s.settings?.sips ?? null,
-      history: s.history ?? [],
+      points: s.settings?.points ?? null,
     };
     if (r) {
-      const open = s.phase === "race" || s.phase === "check";
+      const shown = (i: number) => s.phase === "final" || (s.phase === "reveal" && i <= r.reveal);
       out.race = {
-        no: r.no, text: r.text, pack: r.pack, diff: r.diff, target: r.target, startsAt: r.startsAt, checkPid: r.checkPid,
-        flagSecs: s.settings?.timers.flagSeconds ?? 8,
-        entries: r.entries.map((e) => ({ id: e.id, pid: e.pid, text: e.text, at: e.at, flags: e.flags, out: e.out, need: this.flagNeed(e.pid), open: open && this.flaggable(e, now) })),
-        order: r.order, pts: r.pts, sips: r.sips, why: r.why,
+        n: r.n, startsAt: r.startsAt, lastLapAt: r.lastLapAt, finishers: r.finishers, reveal: r.reveal,
+        bonus: s.phase === "final" || s.phase === "race" || s.phase === "reveal" ? r.bonus : {},
+        qs: r.qs.map((q, i) => {
+          const o: any = { text: q.text, pack: q.pack, diff: q.diff, tiles: q.tiles };
+          if (shown(i)) {
+            o.ok = q.ok;
+            o.picks = Object.fromEntries(Object.entries(r.runs).map(([id, run]) => [id, run.picks[i] ?? null]));
+            o.scores = Object.fromEntries(Object.entries(r.scores).map(([id, sc]) => [id, sc[i]]));
+            o.drink = r.drink[i] ?? [];
+          }
+          return o;
+        }),
       };
     }
     return out;
