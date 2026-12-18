@@ -24,7 +24,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" wid
     <path id="ss-t" d="${T.brush.d}"/>
     <filter id="ss-tear" x="-6%" y="-30%" width="112%" height="160%">
       <feTurbulence type="turbulence" baseFrequency="0.0008 0.045" numOctaves="1" seed="7" result="n"/>
-      <feDisplacementMap in="SourceGraphic" in2="n" scale="38" xChannelSelector="R" yChannelSelector="A"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="14" xChannelSelector="R" yChannelSelector="A"/>
     </filter>
     <linearGradient id="ss-fill" gradientUnits="userSpaceOnUse" x1="0" y1="-96" x2="0" y2="4">
       <stop offset="0" stop-color="#ffffff"/><stop offset="0.45" stop-color="#f3f6ff"/><stop offset="0.6" stop-color="#c9d6ec"/><stop offset="1" stop-color="#ffffff"/>
