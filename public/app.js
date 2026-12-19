@@ -2,10 +2,11 @@
 // this file only renders state and sends player actions.
 
 // Must match src/build.ts. A different server build makes the page reload itself.
-const BUILD = "2026-12-19.2";
+const BUILD = "2026-12-19.3";
 
-import * as Fx from "/fx.js?v=2026-12-19.2";
-import { carSvg, paintOf } from "/cars.js?v=2026-12-19.2";
+import * as Fx from "/fx.js?v=2026-12-19.3";
+import * as Stage from "/stage.js?v=2026-12-19.3";
+import { carSvg, paintOf } from "/cars.js?v=2026-12-19.3";
 // Sin Radio lives on sinlash (one playlist for all the games).
 Fx.setRadio("https://sinlash.sinalma-official.workers.dev/audio/radio.json");
 
@@ -192,9 +193,11 @@ function connect() {
       clockOffset = msg.serverNow - Date.now();
       const prev = state;
       state = msg;
+      if (state.screen) stageOnState(prev, state);
       render(prev);
       fxOnState(prev, state);
     }
+    else if (msg.t === "react") stageOnReact(msg);
     else if (msg.t === "error") {
       if (msg.code === "no_room" || msg.code === "full") { leave(); toast(msg.message, 4000); }
       else toast(msg.message);
@@ -253,6 +256,7 @@ function tick() {
     s.classList.toggle("low", n <= 10);
   });
   fxTick(Math.ceil(left / 1000));
+  if (state.screen) Stage.tense(["race"].includes(state.phase) && left > 0 && left <= 5500);
 }
 requestAnimationFrame(tick);
 
@@ -953,6 +957,8 @@ function pReveal() {
       h("div", { class: "pres__aside" }, h("div", { class: "card" }, h("span", { class: "pres__h" }, "this question"), qScores(q, { tv: true })), standings({ tv: true }))));
 }
 function pFinal() {
+  const reel = stageReel();
+  if (reel) return reel;
   const a = awards();
   if (ui.confettiGame !== state.gameNo) { ui.confettiGame = state.gameNo; setTimeout(confetti, 200); }
   const mini = (x, title, line) => x ? h("div", { class: "card saint pres__saint kmini" }, h("div", { class: "row" },
@@ -984,7 +990,9 @@ function renderPresent(prev) {
   const view = { lobby: pLobby, grid: pGrid, race: pRace, reveal: pReveal, final: pFinal }[state.phase];
   const el = view();
   if (samePhase) el.classList.add("no-anim");
+  if (!samePhase) stageCut(el);
   $app.replaceChildren(el);
+  el.start?.();
 }
 
 // ---- sound + haptics ---------------------------------------------------------------------
@@ -1060,6 +1068,8 @@ function render(prev) {
     const view = { lobby: renderLobby, grid: renderGrid, race: renderRace, reveal: renderReveal, final: renderFinal }[state.phase];
     const el = view();
     if (prevPhase === newPhase && prevQ === key.split(":").slice(0, 4).join(":")) el.classList.add("no-anim");
+    // A TV is watching: phones get a reaction strip that throws emojis onto the big screen.
+    if (state.screens && state.phase !== "lobby") el.append(Stage.reactBar((e) => send({ t: "react", e })));
     $app.replaceChildren(el);
     if (prevPhase !== newPhase || state.phase === "race") window.scrollTo({ top: 0 });
     if (state.phase === "race") updateRace(prev);
@@ -1075,6 +1085,7 @@ const bootCode = (params.get("room") || "").toUpperCase();
 const presentCode = (params.get("present") || "").toUpperCase().replace(/[^A-Z]/g, "");
 const saved = bootCode && loadSession(bootCode);
 Fx.mount();
+Stage.mount({ level: Fx.level });
 Fx.autoTap();
 if (presentCode.length === 4) startPresent(presentCode);
 else if (params.has("present")) renderPresentSetup();
@@ -1083,3 +1094,68 @@ setInterval(() => { if (ws?.readyState === 1) ws.send(JSON.stringify({ t: "ping"
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && session && wantSocket && (!ws || ws.readyState >= 2)) { retry = 0; connect(); }
 });
+
+// ---- TV stage (camera, lights, live reactions, moments of the night; see stage.js) ------
+// stageMove(), stageOnState() and STAGE_GAME are this game's part; the rest is the same in every game.
+const stagePlayer = (id) => state.players.find((p) => p.id === id);
+const stageWho = (ids, s = state) => ids.map((id) => s.players.find((p) => p.id === id)).filter(Boolean).map((p) => ({ name: p.name, avatar: p.avatar }));
+function stageCut(el) {
+  const [move, flash, mood] = stageMove();
+  Stage.mood(mood);
+  if (move && !el.classList.contains("stg-reel")) Stage.cut(el, move, { flash });
+}
+function stageNight() {
+  const key = `${STAGE_GAME}:${state.code}:${state.gameNo}`;
+  if (ui.night?.key !== key) ui.night = Stage.night(key);
+  return ui.night;
+}
+function stageOnReact(msg) {
+  if (!state?.screen) return;
+  Stage.react(stagePlayer(msg.pid), msg.e, avSrc);
+  if (state.phase !== "lobby") stageNight().react(msg.e);
+  const now = Date.now();
+  if (now - (stageOnReact.at || 0) > 220) { stageOnReact.at = now; Fx.sfx("tap"); }
+}
+// Final on the TV: first the replay of the night's best moments, then the podium.
+function stageReel() {
+  const key = `${state.code}:${state.gameNo}`;
+  if (ui.reelDone === key) return null;
+  if (ui.reel?.key === key) return ui.reel;
+  const night = stageNight();
+  const best = night.reel(3).filter((m) => m.kind !== "pending");
+  if (!best.length) { ui.reelDone = key; return null; }
+  ui.reel = Stage.reel(best, { avatarSrc: avSrc, brand: STAGE_BRAND, onDone: () => { ui.reelDone = key; ui.reel = null; screenKey = ""; render(); } });
+  ui.reel.key = key;
+  return ui.reel;
+}
+const STAGE_GAME = "sin-speed";
+const STAGE_BRAND = "sin & speed · tonight";
+function stageMove() {
+  const ph = state.phase;
+  const first = ph === "reveal" && (state.race?.reveal ?? 0) <= 0;
+  const move = { grid: "dolly", race: "whip", reveal: first ? "crash" : "pan", final: "crane" }[ph];
+  const mood = ph === "lobby" ? "off" : ph === "reveal" ? "spot" : ph === "final" ? "party" : "sweep";
+  return [move, first ? "pink" : null, mood];
+}
+// The race itself is a moment (who took the flag, how close it was), and so is every question on the reveal.
+function stageOnState(prev, s) {
+  const r = s.race;
+  if (!r) return;
+  const night = stageNight();
+  if (s.phase === "race" && prev?.phase !== "race") night.moment("race", { kind: "pending", eyebrow: "the race", title: "", text: "" });
+  if ((s.phase === "race" || s.phase === "reveal") && r.finishers?.length && JSON.stringify(r.finishers) !== JSON.stringify(prev?.race?.finishers)) {
+    const [w, second] = r.finishers;
+    night.moment("race", { kind: "finish", eyebrow: second ? "the race · photo finish" : "the race", title: `${nameOf(w)} takes the flag`, text: second ? `${nameOf(second)} right behind.` : "First across the line.", people: stageWho(r.finishers.slice(0, 3), s), drama: 2 + (second ? 1 : 0) });
+  }
+  if (s.phase !== "reveal" || r.reveal < 0 || (prev?.phase === "reveal" && prev?.race?.reveal === r.reveal)) return;
+  const q = r.qs?.[r.reveal];
+  if (!q) return;
+  const ids = Object.keys(q.scores ?? {});
+  const okN = Object.values(q.ok || {}).filter(Boolean).length;
+  const perfect = ids.filter((id) => { const p = q.picks?.[id] ?? []; return okN && p.length === okN && p.every((t) => q.ok[t]); });
+  const best = [...ids].sort((a, b) => q.scores[b] - q.scores[a])[0];
+  const eyebrow = `question ${r.reveal + 1} · ${packOf(q.pack).name}`;
+  if (perfect.length) return night.moment(`q${r.reveal}`, { kind: "perfect", eyebrow: `${eyebrow} · perfect pick`, title: perfect.length > 1 ? `${perfect.map(nameOf).join(" & ")}: flawless` : `${nameOf(perfect[0])}: flawless`, text: q.text, people: stageWho(perfect, s), drama: 3 });
+  if (!best || !q.scores[best]) return night.moment(`q${r.reveal}`, { kind: "nobody", eyebrow, title: "nobody scored", text: q.text, drama: 2 });
+  night.moment(`q${r.reveal}`, { kind: "question", eyebrow, title: `${nameOf(best)} +${q.scores[best]}`, text: q.text, people: stageWho([best], s), drama: 0 });
+}
