@@ -2,10 +2,10 @@
 // this file only renders state and sends player actions.
 
 // Must match src/build.ts. A different server build makes the page reload itself.
-const BUILD = "2026-12-19.1";
+const BUILD = "2026-12-19.2";
 
-import * as Fx from "/fx.js?v=2026-12-19.1";
-import { carSvg, paintOf } from "/cars.js?v=2026-12-19.1";
+import * as Fx from "/fx.js?v=2026-12-19.2";
+import { carSvg, paintOf } from "/cars.js?v=2026-12-19.2";
 // Sin Radio lives on sinlash (one playlist for all the games).
 Fx.setRadio("https://sinlash.sinalma-official.workers.dev/audio/radio.json");
 

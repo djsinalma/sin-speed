@@ -88,11 +88,11 @@ const PLAYER_COLORS = 8;
 const COUNTS = [5, 8, 10, 12];
 // Bot skill levels: chance to spot a right answer, chance to fall for a wrong one, seconds per question (min, max).
 const BOT_LEVELS = [
-  { hit: 0.85, fake: 0.08, pace: [9, 16] },
-  { hit: 0.7, fake: 0.15, pace: [6, 12] },
-  { hit: 0.55, fake: 0.2, pace: [4, 9] },
-  { hit: 0.75, fake: 0.12, pace: [8, 14] },
-];
+  { hit: 0.68, fake: 0.16, pace: [15, 25] },
+  { hit: 0.56, fake: 0.22, pace: [12, 20] },
+  { hit: 0.45, fake: 0.28, pace: [9, 15] },
+  { hit: 0.6, fake: 0.2, pace: [13, 22] },
+]
 const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
 
 function clean(v: unknown, max: number): string {
