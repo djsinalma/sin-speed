@@ -165,6 +165,37 @@ try {
   await d.until(() => d.state.phase === "reveal", 4000);
   console.log("✓ difficulty filter, mixed packs, a dropped driver doesn't stall the race");
   d.ws.close();
+
+  // Bots: one human fills the grid with bots and races alone.
+  await settings({ game: { botPace: 4 } });
+  const code3 = await room();
+  const f = new Bot("Solo"), g = new Bot("Sneaky");
+  await f.join(code3);
+  f.send({ t: "start" }); await sleep(150);
+  assert.equal(f.state.phase, "lobby", "can't race alone");
+  f.send({ t: "bot_add" }); f.send({ t: "bot_add" });
+  await f.until(() => f.state.players.filter((p) => p.bot).length === 2);
+  const bots = f.state.players.filter((p) => p.bot);
+  assert.ok(bots.every((p) => p.connected && p.name && p.avatar !== f.me().avatar), "bots get a name + their own avatar");
+  await g.join(code3);
+  g.send({ t: "bot_add" }); await sleep(150);
+  assert.equal(f.state.players.filter((p) => p.bot).length, 2, "only the host adds bots");
+  f.send({ t: "kick", pid: g.pid }); await sleep(150);
+  f.send({ t: "setup", count: 5 }); await f.until(() => f.state.setup.count === 5);
+  f.send({ t: "start" });
+  await f.until(() => f.state.phase === "race");
+  await f.until(() => f.state.players.filter((p) => p.bot).every((p) => p.place), 15000);
+  assert.ok(f.state.race.bonus[bots[0].id] || f.state.race.bonus[bots[1].id], "bots can take the speed bonus");
+  for (let i = 0; i < 5; i++) await f.lock([]);
+  await f.until(() => f.state.phase === "reveal", 3000);
+  const bq = f.state.race.qs[0];
+  for (const b of bots) assert.ok(Array.isArray(bq.picks[b.id]), "bots locked their answers");
+  for (let i = 1; i < 5; i++) { f.send({ t: "skip" }); await f.until(() => f.state.race.reveal === i); }
+  const botRight = f.state.race.qs.reduce((n, q) => n + bots.reduce((m, b) => m + q.picks[b.id].filter((t) => q.ok[t]).length, 0), 0);
+  assert.ok(botRight > 0, "bots find right answers");
+  assert.equal(f.state.hostId, f.pid, "host stays human");
+  console.log("✓ bots: host adds them, they race at their own pace, pick answers, take bonuses");
+  f.ws.close(); g.ws.close();
   console.log("\nAll checks passed.");
 } finally {
   await fetch(`${BASE}/api/admin/settings`, { method: "PUT", headers: ADMIN, body: JSON.stringify(old) });

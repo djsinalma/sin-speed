@@ -47,7 +47,7 @@ export function carSvg(avatar, { cls = "" } = {}) {
   const id = PAINT[avatar] ? avatar : "sin-alma";
   return `<span class="car car--${DESIGN[id] ?? "wedge"} ${cls}" aria-hidden="true">
   <span class="car__under"></span><span class="car__flame"></span>
-  <img class="car__img" src="/img/cars/${id}.webp?v=2026-12-18.8" alt="" draggable="false">
+  <img class="car__img" src="/img/cars/${id}.webp?v=2026-12-19.1" alt="" draggable="false">
   <span class="car__boom"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
 </span>`;
 }

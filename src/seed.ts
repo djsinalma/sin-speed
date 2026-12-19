@@ -15,14 +15,14 @@ export interface Settings {
   points: { right: number; wrong: number; speedFirst: number; speedSecond: number; speedThird: number }; // per right pick, minus per wrong pick (never below 0 per question), speed bonus for the first three across the line
   sips: { worst: number }; // worst score on a question drinks (shown during the reveal)
   timers: { gridSeconds: number; questionSeconds: number; lapSeconds: number; revealSeconds: number }; // race time = questions x questionSeconds; once someone finishes, the rest get lapSeconds
-  game: { minPlayers: number; maxPlayers: number; questions: number };
+  game: { minPlayers: number; maxPlayers: number; questions: number; botPace: number }; // botPace: % of the bots' normal thinking time (100 = normal, 50 = twice as fast)
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   points: { right: 1, wrong: 1, speedFirst: 5, speedSecond: 3, speedThird: 1 },
   sips: { worst: 1 },
   timers: { gridSeconds: 6, questionSeconds: 40, lapSeconds: 45, revealSeconds: 12 },
-  game: { minPlayers: 2, maxPlayers: 12, questions: 8 },
+  game: { minPlayers: 2, maxPlayers: 12, questions: 8, botPace: 100 },
 };
 
 export interface SeedPack { key: string; name: string; blurb: string; color: string }

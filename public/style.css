@@ -983,3 +983,6 @@ body[data-bg="home"] .is-present .bg__shade, .is-present[data-bg="home"] .bg__sh
 .tiles--tv { gap: 1vh; }
 .tiles--tv .tile { min-height: 11vh; font-size: clamp(16px, 1.45vw, 28px); border-radius: 14px; }
 .tiles--tv .tile__who img { width: 3.2vh; height: 3.2vh; }
+
+.player__tag--bot { color: var(--cyan); }
+.addbot { margin-top: 8px; }

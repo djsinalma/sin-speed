@@ -30,6 +30,7 @@ interface Player {
   right: number; // right picks this game (counted during the reveal)
   wrong: number;
   sins: number; // sips this game
+  bot?: { hit: number; fake: number; pace: number }; // computer driver: chance to pick a right / a wrong tile, seconds per question
 }
 
 interface Question {
@@ -44,6 +45,7 @@ interface Run {
   at: number; // index of the question this driver is on (= questions locked)
   picks: number[][]; // tile indexes per locked question
   doneAt: number | null;
+  nextAt?: number; // bots: when they lock their next question
 }
 
 interface Race {
@@ -84,6 +86,14 @@ interface RoomState {
 const IDLE_TTL_MS = 3 * 60 * 60 * 1000;
 const PLAYER_COLORS = 8;
 const COUNTS = [5, 8, 10, 12];
+// Bot skill levels: chance to spot a right answer, chance to fall for a wrong one, seconds per question (min, max).
+const BOT_LEVELS = [
+  { hit: 0.85, fake: 0.08, pace: [9, 16] },
+  { hit: 0.7, fake: 0.15, pace: [6, 12] },
+  { hit: 0.55, fake: 0.2, pace: [4, 9] },
+  { hit: 0.75, fake: 0.12, pace: [8, 14] },
+];
+const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
 
 function clean(v: unknown, max: number): string {
   return String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -150,7 +160,9 @@ export class Room extends DurableObject<Env> {
   async schedule() {
     if (!this.state) return;
     const idleAt = this.state.lastActivity + IDLE_TTL_MS;
-    const at = this.state.phaseEndsAt ? Math.min(this.state.phaseEndsAt, idleAt) : idleAt;
+    let at = this.state.phaseEndsAt ? Math.min(this.state.phaseEndsAt, idleAt) : idleAt;
+    const bot = this.nextBotAt();
+    if (bot) at = Math.min(at, bot);
     await this.ctx.storage.setAlarm(at);
   }
 
@@ -224,6 +236,9 @@ export class Room extends DurableObject<Env> {
       }
       case "lock":
         return this.onLock(ws, pid, msg);
+      case "bot_add":
+        if (!isHost || s.phase !== "lobby") return;
+        return this.addBot(ws);
       case "skip":
         if (!isHost || s.phase === "lobby" || s.phase === "final") return;
         return this.advance();
@@ -263,7 +278,7 @@ export class Room extends DurableObject<Env> {
     if (stillOpen) return;
     s.players[pid].connected = false;
     if (s.phase === "lobby" && !s.gameNo) delete s.players[pid];
-    if (s.hostId === pid) s.hostId = this.connectedIds()[0] ?? s.hostId;
+    if (s.hostId === pid) s.hostId = this.humanIds()[0] ?? s.hostId;
     if (s.phase === "race" && this.allDone()) return this.finishRace();
     await this.commit();
   }
@@ -287,6 +302,7 @@ export class Room extends DurableObject<Env> {
       return;
     }
     if (s.phaseEndsAt && now >= s.phaseEndsAt - 250) await this.advance();
+    else if (await this.runBots(now)) return;
     else await this.schedule();
   }
 
@@ -316,7 +332,7 @@ export class Room extends DurableObject<Env> {
     }
     // Joining mid-race: start from the first question (the clock is the same for everyone).
     if (s.race && (s.phase === "grid" || s.phase === "race") && !s.race.runs[player.id]) s.race.runs[player.id] = { at: 0, picks: [], doneAt: null };
-    if (!s.hostId || !s.players[s.hostId] || !s.players[s.hostId].connected) s.hostId = player.id;
+    if (!s.hostId || !s.players[s.hostId] || !s.players[s.hostId].connected || s.players[s.hostId].bot) s.hostId = player.id;
     if (!s.packList || s.phase === "lobby") s.packList = (await this.contentStub().packs()) as unknown as RoomState["packList"];
     ws.serializeAttachment({ pid: player.id });
     ws.send(JSON.stringify({ t: "welcome", pid: player.id, token: player.token, code: s.code, build: BUILD }));
@@ -369,7 +385,7 @@ export class Room extends DurableObject<Env> {
     const content = (await this.contentStub().getGameContent()) as unknown as GameContent;
     const connected = this.connectedIds();
     if (connected.length < content.settings.game.minPlayers) {
-      return this.sendError(ws, "too_few", `You need at least ${content.settings.game.minPlayers} drivers.`);
+      return this.sendError(ws, "too_few", `You need at least ${content.settings.game.minPlayers} drivers. No friends around? Add a bot.`);
     }
     this.resetGame(s);
     s.content = content;
@@ -416,6 +432,14 @@ export class Room extends DurableObject<Env> {
     // A resend of a question that's already locked (flaky network): ignore quietly.
     if (run.doneAt || Number(msg.q) !== run.at) return;
     const picks = Array.isArray(msg.picks) ? [...new Set<number>(msg.picks.map(Number))].filter((i) => Number.isInteger(i) && i >= 0 && i < 16).sort((a, b) => a - b) : [];
+    if (this.lockRun(pid, run, picks)) return this.finishRace();
+    await this.commit();
+  }
+
+  // Lock the driver's current question. True when that ended the race (everyone's across).
+  lockRun(pid: string, run: Run, picks: number[]): boolean {
+    const s = this.state!;
+    const r = s.race!;
     run.picks[run.at] = picks;
     run.at += 1;
     if (run.at >= r.n) {
@@ -430,9 +454,68 @@ export class Room extends DurableObject<Env> {
         r.lastLapAt = now;
         s.phaseEndsAt = Math.min(s.phaseEndsAt ?? Infinity, now + s.settings!.timers.lapSeconds * 1000);
       }
-      if (this.allDone()) return this.finishRace();
+      if (this.allDone()) return true;
     }
+    return false;
+  }
+
+  // ---- Bots ------------------------------------------------------------------
+  humanIds(): string[] {
+    return this.connectedIds().filter((id) => !this.state!.players[id].bot);
+  }
+
+  async addBot(ws: WebSocket) {
+    const s = this.state!;
+    const max = (await this.contentStub().publicSettings()).game.maxPlayers;
+    if (Object.keys(s.players).length >= max) return this.sendError(ws, "full", "The grid is full.");
+    const takenAv = new Set(Object.values(s.players).map((p) => p.avatar));
+    const free = AVATARS.filter((a) => !takenAv.has(a.id));
+    const av = shuffle(free.length ? free : AVATARS)[0];
+    const taken = new Set(Object.values(s.players).map((p) => p.name.toLowerCase()));
+    let name = av.name.slice(0, 16), n = 2;
+    while (taken.has(name.toLowerCase())) name = `${av.name.slice(0, 14)}${n++}`;
+    const nBots = Object.values(s.players).filter((p) => p.bot).length;
+    const lvl = BOT_LEVELS[nBots % BOT_LEVELS.length];
+    const used = new Set(Object.values(s.players).map((p) => p.color));
+    let color = 0;
+    while (used.has(color) && color < PLAYER_COLORS - 1) color++;
+    const p = { id: rid(10), name, token: rid(24), connected: true, joinedAt: Date.now(), color, avatar: av.id,
+      bot: { hit: lvl.hit, fake: lvl.fake, pace: lvl.pace[0] + rnd() * (lvl.pace[1] - lvl.pace[0]) } } as Player;
+    this.resetPlayer(p);
+    s.players[p.id] = p;
     await this.commit();
+  }
+
+  botDelay(p: Player): number {
+    // Seconds per question around the bot's pace, a bit random so they don't move in lockstep.
+    const pct = (this.state!.settings?.game.botPace ?? 100) / 100;
+    return p.bot!.pace * (0.6 + rnd() * 0.8) * 1000 * Math.max(0.02, pct);
+  }
+
+  nextBotAt(): number | null {
+    const s = this.state!;
+    if (s.phase !== "race" || !s.race) return null;
+    const ts = Object.entries(s.race.runs).filter(([id, run]) => s.players[id]?.bot && !run.doneAt && run.nextAt).map(([, run]) => run.nextAt!);
+    return ts.length ? Math.min(...ts) : null;
+  }
+
+  // Lock every bot whose time is up. True when the race ended (already saved and broadcast).
+  async runBots(now: number): Promise<boolean> {
+    const s = this.state!;
+    const r = s.race;
+    if (s.phase !== "race" || !r) return false;
+    let moved = false;
+    for (const [id, run] of Object.entries(r.runs)) {
+      const p = s.players[id];
+      if (!p?.bot || run.doneAt || !run.nextAt || run.nextAt > now + 250) continue;
+      const q = r.qs[run.at];
+      const picks = q.ok.map((ok, i) => (rnd() < (ok ? p.bot!.hit : p.bot!.fake) ? i : -1)).filter((i) => i >= 0);
+      moved = true;
+      if (this.lockRun(id, run, picks)) { await this.finishRace(); return true; }
+      run.nextAt = run.doneAt ? undefined : now + this.botDelay(p);
+    }
+    if (moved) await this.commit();
+    return moved;
   }
 
   // Race over: score every question (hidden until the reveal), then reveal one by one.
@@ -475,6 +558,7 @@ export class Room extends DurableObject<Env> {
     if (s.phase === "grid") {
       this.setPhase("race", r.n * s.settings!.timers.questionSeconds);
       r.startsAt = Date.now();
+      for (const [id, run] of Object.entries(r.runs)) if (s.players[id]?.bot) run.nextAt = r.startsAt + this.botDelay(s.players[id]);
       return this.commit();
     }
     if (s.phase === "race") return this.finishRace();
@@ -528,7 +612,7 @@ export class Room extends DurableObject<Env> {
       const run = r?.runs[x.id];
       const place = r ? r.finishers.indexOf(x.id) : -1;
       return {
-        id: x.id, name: x.name, connected: x.connected, color: x.color, avatar: x.avatar,
+        id: x.id, name: x.name, connected: x.connected, color: x.color, avatar: x.avatar, bot: !!x.bot,
         points: x.points, right: x.right, wrong: x.wrong, sins: x.sins,
         at: run?.at ?? 0, racing: !!run, place: place >= 0 ? place + 1 : null,
       };

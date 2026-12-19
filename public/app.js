@@ -2,10 +2,10 @@
 // this file only renders state and sends player actions.
 
 // Must match src/build.ts. A different server build makes the page reload itself.
-const BUILD = "2026-12-18.8";
+const BUILD = "2026-12-19.1";
 
-import * as Fx from "/fx.js?v=2026-12-18.8";
-import { carSvg, paintOf } from "/cars.js?v=2026-12-18.8";
+import * as Fx from "/fx.js?v=2026-12-19.1";
+import { carSvg, paintOf } from "/cars.js?v=2026-12-19.1";
 // Sin Radio lives on sinlash (one playlist for all the games).
 Fx.setRadio("https://sinlash.sinalma-official.workers.dev/audio/radio.json");
 
@@ -556,9 +556,11 @@ function renderLobby() {
           avatar(p),
           h("span", { class: "player__name" }, p.name),
           h("span", { class: "player__car" }, carEl(p, { cls: "rig--mini" })),
-          p.id === state.hostId ? h("span", { class: "player__tag" }, "host") : p.id === state.me ? h("span", { class: "player__tag" }, "you") : null,
+          p.bot ? h("span", { class: "player__tag player__tag--bot" }, "bot") : p.id === state.hostId ? h("span", { class: "player__tag" }, "host") : p.id === state.me ? h("span", { class: "player__tag" }, "you") : null,
           host && p.id !== state.me ? h("button", { class: "player__x", "aria-label": `Remove ${p.name}`, onclick: () => send({ t: "kick", pid: p.id }) }, "×") : null,
         ))),
+      host && players.length < 12 ? h("button", { class: "btn btn--ghost btn--small addbot", onclick: () => { Fx.fx("select"); send({ t: "bot_add" }); } }, "+ Add a bot driver") : null,
+      host ? h("p", { class: "muted", style: "font-size:12px;margin:0" }, "Bots race at their own pace and sometimes fall for a wrong answer. Not enough friends? Fill the grid.") : null,
     ),
     setupCard(),
     h("div", { class: "card" },
