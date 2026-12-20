@@ -2,7 +2,7 @@
 // this file only renders state and sends player actions.
 
 // Must match src/build.ts. A different server build makes the page reload itself.
-const BUILD = "2026-12-20.1";
+const BUILD = "2026-12-20.2";
 
 import * as Fx from "/kit/fx.js?v=2026-12-19.4";
 import { h, toast, confetti, qrSvg, keepAwake, toggleFullscreen } from "/kit/kit.js?v=2026-12-19.4";
@@ -113,9 +113,9 @@ const ROSTER = [
     "crown": "king"
   },
   {
-    "id": "promiscuous-phil",
-    "name": "Promiscuous P",
-    "tag": "Shirt off by the second drop",
+    "id": "bonekick",
+    "name": "Bonekick",
+    "tag": "Listed in Berlin's Top 10 DJs. By himself, and only himself",
     "crown": "king"
   },
   {
