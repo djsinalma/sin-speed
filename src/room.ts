@@ -70,6 +70,7 @@ interface RoomState {
   phaseEndsAt: number | null;
   hostId: string | null;
   players: Record<string, Player>;
+  parked?: Record<string, Player>; // left the lobby before the first game; kept so a reload gets the same seat back
   settings: Settings | null;
   content: GameContent | null;
   gameNo: number;
@@ -279,7 +280,7 @@ export class Room extends DurableObject<Env> {
     const stillOpen = this.ctx.getWebSockets().some((o) => o !== ws && o.readyState === WebSocket.OPEN && (o.deserializeAttachment() as any)?.pid === pid);
     if (stillOpen) return;
     s.players[pid].connected = false;
-    if (s.phase === "lobby" && !s.gameNo) delete s.players[pid];
+    if (s.phase === "lobby" && !s.gameNo) { (s.parked ??= {})[pid] = s.players[pid]; delete s.players[pid]; }
     if (s.hostId === pid) s.hostId = this.humanIds()[0] ?? s.hostId;
     if (s.phase === "race" && this.allDone()) return this.finishRace();
     await this.commit();
@@ -312,6 +313,11 @@ export class Room extends DurableObject<Env> {
   async onJoin(ws: WebSocket, msg: any) {
     const s = this.state!;
     let player = msg.pid && s.players[msg.pid];
+    // Back in the lobby after a reload, a wrong tap or an app switch: same name, avatar and seat as before.
+    const back = msg.pid ? s.parked?.[msg.pid] : undefined;
+    if (back) delete s.parked![msg.pid];
+    const clash = (o: Player) => (["avatar", "color", "seat"] as const).some((k) => (back as any)?.[k] !== undefined && (o as any)[k] === (back as any)[k]);
+    if (!player && back && back.token === msg.token && s.phase === "lobby" && !Object.values(s.players).some(clash)) player = s.players[back.id] = back;
     if (player && player.token === msg.token) {
       player.connected = true;
     } else {
