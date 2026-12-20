@@ -16,7 +16,7 @@ export const PAINT = {
   "sidequest-simon": { body: "#0f6b45", glow: "#ffb000" },
   "bonekick": { body: "#b8643a", glow: "#fc048c" },
   "acrobatic-anna": { body: "#4dffc3", glow: "#fc048c" },
-  "rambling-rosalie": { body: "#b8b8c4", glow: "#fc048c" },
+  "paulie": { body: "#b8b8c4", glow: "#fc048c" },
   ursa: { body: "#8a5a3c", glow: "#ff5fa8" },
   vesper: { body: "#8a3cff", glow: "#d36bff" },
 };
@@ -37,7 +37,7 @@ export const DESIGN = {
   "sidequest-simon": "coupe",
   "bonekick": "ev",
   "acrobatic-anna": "cyber",
-  "rambling-rosalie": "coupe",
+  "paulie": "coupe",
   ursa: "ev",
   vesper: "wedge",
 };
