@@ -630,7 +630,6 @@ body[data-bg="home"] .is-present .bg__shade, .is-present[data-bg="home"] .bg__sh
 .tile.is-on::after { content: "✓"; position: absolute; top: 2px; right: 5px; font-size: 11px; color: var(--cyan); }
 .no-anim .tile { animation: none; }
 @keyframes tilein { from { opacity: 0; transform: translateY(6px) scale(0.94); } }
-.lock { font-family: var(--display); letter-spacing: 0.02em; }
 
 /* reveal */
 .tiles--reveal .tile { cursor: default; animation: tileflip 0.5s var(--pop) both; animation-delay: calc(var(--d) * 2); }
