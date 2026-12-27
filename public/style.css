@@ -681,3 +681,6 @@ body[data-bg="home"] .is-present .bg__shade, .is-present[data-bg="home"] .bg__sh
 
 .player__tag--bot { color: var(--cyan); }
 .addbot { margin-top: 8px; }
+
+/* Living start photo (kit/backdrop.js + scene.js) lights every lantern by itself. */
+.bd-live .bg__lanterns { display: none; }

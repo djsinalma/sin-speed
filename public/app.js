@@ -2,11 +2,13 @@
 // this file only renders state and sends player actions.
 
 // Must match src/build.ts. A different server build makes the page reload itself.
-const BUILD = "2026-12-27.1";
+const BUILD = "2026-12-27.2";
 
-import * as Fx from "/kit/fx.js?v=2026-12-19.4";
-import { h, toast, confetti, qrSvg, keepAwake, toggleFullscreen } from "/kit/kit.js?v=2026-12-19.4";
-import * as Stage from "/kit/stage.js?v=2026-12-19.4";
+import * as Fx from "/kit/fx.js?v=2026-12-27.2";
+import { h, toast, confetti, qrSvg, keepAwake, toggleFullscreen } from "/kit/kit.js?v=2026-12-27.2";
+import * as Stage from "/kit/stage.js?v=2026-12-27.2";
+import * as Backdrop from "/kit/backdrop.js?v=2026-12-27.2";
+import scene from "/scene.js?v=2026-12-27.2";
 import { carSvg, paintOf } from "/cars.js?v=2026-12-19.4";
 // Sin Radio lives on sinlash (one playlist for all the games).
 Fx.setRadio("https://sinlash.sinalma-official.workers.dev/audio/radio.json");
@@ -1060,6 +1062,8 @@ Fx.register({
   },
   patterns: { light: 20, go: [70], nitro: [10, 20, 30], boom: [60, 30, 90] },
 });
+Fx.register({ sounds: scene.sounds });
+Backdrop.mount({ img: ".bg__home", scene, sfx: Fx.sfx, level: Fx.level }); // the start photo answers pointer and taps
 Fx.mount();
 Stage.mount({ level: Fx.level });
 Fx.autoTap();
